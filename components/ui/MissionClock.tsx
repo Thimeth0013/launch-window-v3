@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { useServerTime } from '../../app/lib/hooks/useServerTime';
 import { AlertTriangle, Activity } from 'lucide-react';
 import { formatNet, isHourNet, isPreciseNet, type NetPrecision } from '@/components/launch-story/primitives';
+import RollingNumber from '@/components/ui/RollingNumber';
 
 // UPDATED INTERFACE: Matches the MongoDB schema exactly
 interface MissionClockProps {
@@ -176,7 +177,7 @@ function TimeUnit({ value, label, isHold }: { value: string, label: string, isHo
         font-mono text-2xl md:text-5xl font-bold tracking-tighter leading-none tabular-nums
         ${isHold ? 'text-red-900/50' : 'text-white'}
       `}>
-        {value}
+        <RollingNumber value={value} />
       </span>
       <span className="text-[9px] font-bold uppercase tracking-[0.4em] text-gray-400 mt-4 text-center">
         {label}

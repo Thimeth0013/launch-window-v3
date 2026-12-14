@@ -89,6 +89,8 @@ export default function AppHeader() {
   return (
     <>
       <header
+        data-app-header
+        data-hidden={hidden && !isMobileOpen ? 'true' : 'false'}
         className={`${positionClasses} z-40 shrink-0 px-4 md:px-8 py-3 md:py-4 pt-[calc(0.75rem_+_env(safe-area-inset-top,0px))] md:pt-[calc(1rem_+_env(safe-area-inset-top,0px))] flex items-center justify-between gap-4 transition-all duration-300 ${hidden && !isMobileOpen ? '-translate-y-full' : 'translate-y-0'} ${visualBg}`}
       >
         <div className="flex items-center gap-3 md:gap-4">
