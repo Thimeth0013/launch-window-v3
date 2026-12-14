@@ -1,13 +1,14 @@
 import type { Metadata } from 'next';
 import AppHeader from '../../components/sections/AppHeader';
-import SatelliteScene, { SatellitePosition } from '../../components/sections/SatelliteScene';
-import { ensureFreshSatellites, getSatellitePositions } from '../lib/services/n2yoService';
+import SatelliteScene from '../../components/sections/SatelliteScene';
+import { ensureFreshTles, getTrackedSatellites } from '../lib/services/n2yoService';
+import type { TrackedSatellite } from '../lib/satellites/catalog';
 import { getOrFetchLaunchDetailedBySlug } from '../lib/services/launchService';
 import { buildTrajectory, type Trajectory } from '../lib/launch/trajectory';
 
 export const metadata: Metadata = {
   title: 'Launch Window',
-  description: 'Live XYZ positions of selected satellites tracked by N2YO.com',
+  description: 'Live satellite tracker — orbits, ground tracks and when satellites pass over you, from N2YO.com orbital data.',
 };
 
 export const dynamic = 'force-dynamic';
@@ -27,39 +28,28 @@ export default async function TrackerPage({ searchParams }: { searchParams: Prom
     }
   }
 
+  // TLEs refresh every ~6 h; positions are computed in the browser from them.
+  let satellites: TrackedSatellite[] = [];
   try {
-    await ensureFreshSatellites();
-  } catch (error: any) {
-    console.warn(`⚠️ [TRACKER_PAGE] ensureFreshSatellites failed: ${error?.message ?? 'unknown'}`);
+    await ensureFreshTles();
+  } catch (error) {
+    console.warn(`⚠️ [TRACKER_PAGE] ensureFreshTles failed: ${error instanceof Error ? error.message : 'unknown'}`);
+  }
+  try {
+    satellites = await getTrackedSatellites();
+  } catch (error) {
+    console.warn(`⚠️ [TRACKER_PAGE] getTrackedSatellites failed: ${error instanceof Error ? error.message : 'unknown'}`);
   }
 
-  const positions = (await getSatellitePositions()).map((p: any) => ({
-    id: p.id,
-    name: p.name,
-    displayName: p.displayName,
-    coordinateSystem: p.coordinateSystem,
-    windowStart: new Date(p.windowStart).toISOString(),
-    windowEnd: new Date(p.windowEnd).toISOString(),
-    samples: (p.samples ?? []).map((s: any) => ({
-      t: new Date(s.t).toISOString(),
-      x: s.x,
-      y: s.y,
-      z: s.z,
-      lat: s.lat,
-      lon: s.lon,
-      radial: s.radial,
-    })),
-    stale: !!p.stale,
-    lastError: p.lastError ?? null,
-  })) as SatellitePosition[];
-
   return (
-    <div className="relative w-full h-dvh bg-[#020810] overflow-hidden">
+    // A fixed full-screen layer: the globe is the whole page, so nothing
+    // (like the site footer below it) should make the page scroll.
+    <div className="fixed inset-0 z-30 bg-[#020810] overflow-hidden">
       {/* Site-wide header — fixed, sits on top of the canvas */}
       <AppHeader />
 
       {/* Three.js scene fills the full viewport; the header floats above it */}
-      <SatelliteScene initialPositions={positions} trajectory={trajectory} />
+      <SatelliteScene satellites={satellites} trajectory={trajectory} />
     </div>
   );
 }
