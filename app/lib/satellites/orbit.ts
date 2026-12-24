@@ -1,8 +1,9 @@
 // Client-side orbit maths. Positions come from propagating each satellite's
-// TLE with SGP4 (satellite.js) in the browser, so the tracker can show any
+// TLE (or OMM) with SGP4 (satellite.js) in the browser, so the tracker can show any
 // moment in time and a whole orbit without asking N2YO for positions.
 import {
   twoline2satrec,
+  json2satrec,
   propagate,
   gstime,
   eciToGeodetic,
@@ -19,9 +20,12 @@ const EARTH_RADIUS_SGP4_KM = 6378.135; // WGS-72, the radius SGP4 uses for satre
 const EARTH_RADIUS_KM = 6371;
 
 // propagate() is typed as always succeeding, but returns null (or a boolean
-// position in older builds) for a decayed/invalid element set.
-function safePropagate(satrec: SatRec, date: Date): PositionAndVelocity | null {
-  const pv = propagate(satrec, date) as PositionAndVelocity | null;
+// position in older builds) for a decayed/invalid element set. Also null
+// before the object reached orbit, so replaying a launch doesn't show its
+// satellites circling the Earth ahead of liftoff.
+function safePropagate(o: Orbiter, date: Date): PositionAndVelocity | null {
+  if (date.getTime() < o.inOrbitFromMs) return null;
+  const pv = propagate(o.satrec, date) as PositionAndVelocity | null;
   if (!pv || !pv.position || typeof pv.position !== 'object') return null;
   return pv;
 }
@@ -42,6 +46,8 @@ export interface Orbiter {
   perigeeKm: number;
   /** TLE epoch — how fresh the orbital elements are. */
   epoch: Date;
+  /** No position before this (ms); -Infinity unless `sat.inOrbitFrom` is set. */
+  inOrbitFromMs: number;
 }
 
 export interface SatState {
@@ -55,7 +61,7 @@ export interface SatState {
 
 export function makeOrbiter(sat: TrackedSatellite): Orbiter | null {
   try {
-    const satrec = twoline2satrec(sat.line1, sat.line2);
+    const satrec = sat.omm ? json2satrec(sat.omm) : twoline2satrec(sat.line1, sat.line2);
     if (!satrec || !satrec.no) return null;
     return {
       sat,
@@ -66,6 +72,7 @@ export function makeOrbiter(sat: TrackedSatellite): Orbiter | null {
       apogeeKm: satrec.alta * EARTH_RADIUS_SGP4_KM,
       perigeeKm: satrec.altp * EARTH_RADIUS_SGP4_KM,
       epoch: new Date((satrec.jdsatepoch - 2440587.5) * 86_400_000),
+      inOrbitFromMs: sat.inOrbitFrom ? new Date(sat.inOrbitFrom).getTime() || -Infinity : -Infinity,
     };
   } catch {
     return null;
@@ -78,7 +85,7 @@ export function earthRotation(date: Date): number {
 }
 
 export function stateAt(o: Orbiter, date: Date): SatState | null {
-  const pv = safePropagate(o.satrec, date);
+  const pv = safePropagate(o, date);
   if (!pv) return null;
   const { position: p, velocity: v } = pv;
   const geo = eciToGeodetic(p, gstime(date));
@@ -93,7 +100,7 @@ export function stateAt(o: Orbiter, date: Date): SatState | null {
 
 /** Inertial position only — the cheap path for the animation loop. */
 export function eciAt(o: Orbiter, date: Date): Vec3 | null {
-  const pv = safePropagate(o.satrec, date);
+  const pv = safePropagate(o, date);
   return pv ? pv.position : null;
 }
 
@@ -118,7 +125,7 @@ export function groundTrack(o: Orbiter, date: Date, fromMin: number, toMin: numb
   const out: { lat: number; lon: number }[] = [];
   for (let i = 0; i <= points; i++) {
     const t = new Date(date.getTime() + (fromMin + ((toMin - fromMin) * i) / points) * 60_000);
-    const pv = safePropagate(o.satrec, t);
+    const pv = safePropagate(o, t);
     if (!pv) continue;
     const geo = eciToGeodetic(pv.position, gstime(t));
     out.push({ lat: degreesLat(geo.latitude), lon: degreesLong(geo.longitude) });

@@ -6,6 +6,7 @@ import SlugScrollAnimator from '@/components/sections/SlugScrollAnimator';
 import { ensureFreshLaunches, getOrFetchLaunchDetailedBySlug, getUpcomingLaunches } from '@/app/lib/services/launchService';
 import { getArticlesForLaunch } from '@/app/lib/services/articleService';
 import { isLaunchLive } from '@/app/lib/launch/trajectory';
+import { getLaunchObjects } from '@/app/lib/services/launchObjectsService';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
@@ -42,6 +43,12 @@ export default async function LaunchDetailPage({ params }: LaunchDetailPageProps
   // Related news is keyed by the Space Devs launch id (not the slug). A failure
   // here only costs the "In the News" chapter, never the page.
   const news = JSON.parse(JSON.stringify(await getArticlesForLaunch(launch.id).catch(() => [])));
+
+  // Globe link: while live (modelled trajectory), or once CelesTrak has
+  // catalogued what the launch put in orbit (real objects). A flown launch
+  // with nothing catalogued gets no link — the tracker would only have a guess.
+  const live = isLaunchLive(launch);
+  const inOrbit = !live && (await getLaunchObjects(launch).catch(() => [])).length > 0;
 
   const launcher = launch.rocket?.launcher_stage?.[0] || null;
   const updates = launch.updates || [];
@@ -103,16 +110,18 @@ export default async function LaunchDetailPage({ params }: LaunchDetailPageProps
               updates={updates}
               netPrecision={launch.net_precision}
             />
-            {isLaunchLive(launch) && (
+            {(live || inOrbit) && (
               <Link
                 href={`/tracker?launch=${launch.slug}`}
                 className="mt-6 inline-flex items-center gap-2 border border-[#FF6B35] bg-[#FF6B35]/10 px-4 py-2.5 font-mono text-[11px] font-semibold uppercase tracking-[0.2em] text-[#FF6B35] backdrop-blur-sm transition-colors hover:bg-[#FF6B35] hover:text-black focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#18BBF7]"
               >
                 <span className="relative flex h-1.5 w-1.5">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-current opacity-75 motion-reduce:animate-none" />
+                  {live && (
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-current opacity-75 motion-reduce:animate-none" />
+                  )}
                   <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-current" />
                 </span>
-                Follow the trajectory on the globe
+                {live ? 'Follow the trajectory on the globe' : 'Track it in orbit'}
               </Link>
             )}
           </div>

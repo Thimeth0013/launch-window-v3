@@ -2,6 +2,8 @@
 // N2YO's /tle endpoint (Dec 2026) — they all return a current TLE. Server and
 // client both import this file, so keep it free of Node-only imports.
 
+import type { OMMJsonObject } from 'satellite.js';
+
 export type SatCategory =
   | 'stations'
   | 'science'
@@ -11,6 +13,7 @@ export type SatCategory =
   | 'relay'
   | 'historic'
   | 'starlink'
+  | 'launch'
   | 'custom';
 
 export interface SatelliteConfig {
@@ -31,6 +34,7 @@ export const CATEGORY_LABELS: Record<SatCategory, string> = {
   relay: 'Data Relay',
   historic: 'Historic',
   starlink: 'Starlink',
+  launch: 'This launch',
   custom: 'Added by you',
 };
 
@@ -88,8 +92,17 @@ export interface TrackedSatellite {
   name: string;
   category: SatCategory;
   blurb?: string;
+  /** Empty when `omm` is set. */
   line1: string;
   line2: string;
+  /**
+   * Orbital elements as CelesTrak OMM JSON, used instead of the TLE lines.
+   * Objects catalogued since 2026 have 6-digit NORAD ids, which don't fit the
+   * TLE format, so CelesTrak only publishes them this way.
+   */
+  omm?: OMMJsonObject;
+  /** Not in orbit before this time (ISO), e.g. a launch's orbit insertion. */
+  inOrbitFrom?: string;
   /** Last successful TLE fetch (ISO). */
   fetchedAt: string;
 }

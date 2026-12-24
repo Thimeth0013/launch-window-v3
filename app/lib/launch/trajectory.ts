@@ -28,14 +28,27 @@ export type Trajectory = {
   pad: { lat: number; lon: number; name: string };
   /** Pad → orbit insertion (or apogee for suborbital flights). */
   ascent: TrajPoint[];
-  /** One circular orbit after insertion — the drawn line. Empty for suborbital flights. */
+  /**
+   * One circular orbit after insertion — the drawn line. Empty for suborbital
+   * flights, and in 'tracked' mode (the real objects' orbits replace it).
+   */
   orbit: TrajPoint[];
   /**
    * The orbit continued past the first revolution, up to a little after "now"
-   * (max ~24 h). Not drawn — it only places the "position now" marker.
+   * (max ~24 h). Not drawn — it only places the "position now" marker. Only
+   * in 'modelled' mode: hours after a launch, a guessed position is noise.
    */
   cruise: TrajPoint[];
   boosters: Array<{ who: string; points: TrajPoint[]; landing: { lat: number; lon: number; label: string } }>;
+  /**
+   * - 'modelled': upcoming or live — the model is the best there is, including
+   *   a "position now" marker.
+   * - 'tracked': the launch's objects are catalogued and shown from real
+   *   orbital data (launchObjectsService); only ascent and boosters are modelled.
+   * - 'awaiting': flown, but nothing catalogued (yet, or classified) — ascent
+   *   and first orbit only, no position marker once the path ends.
+   */
+  mode: 'modelled' | 'tracked' | 'awaiting';
   model: {
     inclinationDeg: number;
     azimuthDeg: number;
@@ -51,7 +64,8 @@ const MU = 398600.4418; // km³/s²
 const OMEGA_EARTH = 7.2921159e-5; // rad/s
 const DEG = Math.PI / 180;
 
-const ASCENT_S = 540; // ~9 min to orbit insertion
+/** ~9 min to orbit insertion. Also when a launch's real objects first appear. */
+export const ASCENT_S = 540;
 const ASCENT_DOWNRANGE_KM = 1800;
 const STAGE_SEP_S = 160;
 
@@ -137,7 +151,10 @@ function targetOrbit(launch: any, padLat: number) {
   return { inc: dueEast, alt: 250, basis: 'due east from the pad (inclination not published)', suborbital: false };
 }
 
-export function buildTrajectory(launch: any, nowMs: number = Date.now()): Trajectory | null {
+export function buildTrajectory(
+  launch: any,
+  { nowMs = Date.now(), tracked = false }: { nowMs?: number; tracked?: boolean } = {}
+): Trajectory | null {
   const pad = launch?.pad;
   const t0 = launch?.net ?? launch?.date ?? launch?.window_start;
   if (!pad || typeof pad.latitude !== 'number' || typeof pad.longitude !== 'number' || !t0) return null;
@@ -145,6 +162,11 @@ export function buildTrajectory(launch: any, nowMs: number = Date.now()): Trajec
   const padLat = pad.latitude;
   const padLon = pad.longitude;
   const target = targetOrbit(launch, padLat);
+  const mode: Trajectory['mode'] = tracked
+    ? 'tracked'
+    : new Date(t0).getTime() > nowMs || isLaunchLive(launch)
+      ? 'modelled'
+      : 'awaiting';
 
   // Launch azimuth (from north, clockwise) for the target inclination.
   const ratio = Math.max(-1, Math.min(1, Math.cos(target.inc * DEG) / Math.cos(padLat * DEG)));
@@ -172,7 +194,7 @@ export function buildTrajectory(launch: any, nowMs: number = Date.now()): Trajec
   // until shortly after "now" so the position marker keeps moving.
   const orbit: TrajPoint[] = [];
   const cruise: TrajPoint[] = [];
-  if (!target.suborbital) {
+  if (!target.suborbital && mode !== 'tracked') {
     const a = R + target.alt;
     const period = 2 * Math.PI * Math.sqrt((a * a * a) / MU);
     const n = (2 * Math.PI) / period;
@@ -182,7 +204,7 @@ export function buildTrajectory(launch: any, nowMs: number = Date.now()): Trajec
     }
     const elapsed = (nowMs - new Date(t0).getTime()) / 1000;
     const until = Math.min(Math.max(elapsed + 2 * 3600, 0), 24 * 3600); // cover a 2 h viewing session, max 24 h
-    for (let dt = period + 60; ascentS + dt <= until; dt += 60) {
+    for (let dt = period + 60; mode === 'modelled' && ascentS + dt <= until; dt += 60) {
       cruise.push(sample(thetaIns + n * dt, ascentS + dt, target.alt));
     }
   }
@@ -233,6 +255,7 @@ export function buildTrajectory(launch: any, nowMs: number = Date.now()): Trajec
     orbit,
     cruise,
     boosters,
+    mode,
     model: {
       inclinationDeg: Math.round(target.inc * 100) / 100,
       azimuthDeg: Math.round(((az / DEG) + 360) % 360),
