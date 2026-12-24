@@ -235,11 +235,11 @@ type Controls = {
   update: () => void;
   dispose: () => void;
   enabled: boolean;
-  autoRotate: boolean;
   addEventListener: (type: 'start', fn: () => void) => void;
 };
 
 const ORBIT_REBUILD_MS = 6 * 60 * 60 * 1000; // inertial orbits precess slowly
+const HOVER_EVERY_MS = 50;
 
 interface ConstellationLayer {
   id: string;
@@ -296,6 +296,11 @@ export class Globe {
   private rocket: THREE.Sprite | null = null;
 
   private pointerDown: { x: number; y: number; t: number } | null = null;
+  /** Latest mouse position not yet hover-tested (picked once per frame, not per event). */
+  private pendingHover: { x: number; y: number } | null = null;
+  private lastFrameAt = 0;
+  private lastHoverAt = 0;
+  private pickMatrix = new THREE.Matrix4();
   private tmp = new THREE.Vector3();
   private tmp2 = new THREE.Vector3();
 
@@ -304,7 +309,9 @@ export class Globe {
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
     this.renderer.setSize(container.clientWidth, container.clientHeight);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    // Capped at 1.5×: on 2×/3× screens that's ~44% fewer pixels to shade for a
+    // barely visible difference on a moving globe.
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     container.appendChild(this.renderer.domElement);
 
     this.scene.background = new THREE.Color(0x020810);
@@ -353,8 +360,9 @@ export class Globe {
       c.dampingFactor = 0.06;
       c.minDistance = 18;
       c.maxDistance = 1600;
-      c.autoRotate = !trajectory && !this.selectedId;
-      c.autoRotateSpeed = 0.25;
+      // No camera auto-rotate: the only motion is the Earth turning at its
+      // real speed (and the satellites). Drag to look around; speed time up
+      // in the Time window to watch it spin.
       c.addEventListener('start', () => {
         this.fly = null;
         if (this.follow) this.opts.onUserRotate();
@@ -405,7 +413,6 @@ export class Globe {
     if (id === this.selectedId) return;
     this.selectedId = id;
     this.clearGroundTrack();
-    if (this.controls) this.controls.autoRotate = !id && !this.opts.trajectory;
     if (id) {
       this.fly = { from: this.camera.position.clone(), start: performance.now() };
       this.introStart = -Infinity; // the fly replaces the intro; running both makes the camera jump
@@ -817,19 +824,34 @@ export class Globe {
     }
     if (bestId) return { kind: 'sat', id: bestId };
 
+    // Layer dots: up to ~15,000 with Starlink on, so project them inline with
+    // one combined view-projection matrix (no per-dot Vector3 work), reject on
+    // x before computing y, and only run the occlusion test on a new best.
+    const m = this.pickMatrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse).elements;
+    const halfW = rect.width / 2;
+    const halfH = rect.height / 2;
+    const px = clientX - rect.left;
+    const py = clientY - rect.top;
     const p = new THREE.Vector3();
     let best: ConstellationSat | null = null;
-    bestD = Math.min(radiusPx, 12);
+    let best2 = Math.min(radiusPx, 12) ** 2;
     for (const layer of this.layers.values()) {
       if (!layer.base) continue;
       const a = layer.attr;
       for (let i = 0; i < layer.sats.length; i++) {
         const j = i * 3;
-        if (a[j] === 0 && a[j + 1] === 0 && a[j + 2] === 0) continue;
-        p.set(a[j], a[j + 1], a[j + 2]);
-        const d = this.screenDistance(p, rect, clientX, clientY);
-        if (d < bestD && !this.occluded(p)) {
-          bestD = d;
+        const x = a[j];
+        const y = a[j + 1];
+        const z = a[j + 2];
+        if (x === 0 && y === 0 && z === 0) continue; // parked: not propagated, or filtered out
+        const w = m[3] * x + m[7] * y + m[11] * z + m[15];
+        if (w <= 0) continue; // behind the camera
+        const dx = ((m[0] * x + m[4] * y + m[8] * z + m[12]) / w + 1) * halfW - px;
+        if (dx * dx >= best2) continue;
+        const dy = (1 - (m[1] * x + m[5] * y + m[9] * z + m[13]) / w) * halfH - py;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < best2 && !this.occluded(p.set(x, y, z))) {
+          best2 = d2;
           best = layer.sats[i];
         }
       }
@@ -841,19 +863,36 @@ export class Globe {
     return hit.kind === 'sat' ? this.sats.get(hit.id)?.orbiter.sat.name ?? hit.id : hit.sat.name;
   }
 
+  // Hover-testing projects every dot on screen, and a mouse fires 60–120 moves
+  // a second — so a move only records the position, and the frame loop tests
+  // the latest one, at most every HOVER_EVERY_MS (a tooltip lag nobody sees).
   private onPointerMove = (e: PointerEvent) => {
-    if (e.pointerType !== 'mouse' || e.buttons) return;
-    const hit = this.pickAt(e.clientX, e.clientY, 16);
+    if (e.pointerType !== 'mouse' || e.buttons) {
+      this.pendingHover = null;
+      return;
+    }
+    this.pendingHover = { x: e.clientX, y: e.clientY };
+  };
+
+  private updateHover() {
+    const at = this.pendingHover;
+    if (!at) return;
+    const t = performance.now();
+    if (t - this.lastHoverAt < HOVER_EVERY_MS) return; // keep it pending for a later frame
+    this.lastHoverAt = t;
+    this.pendingHover = null;
+    const hit = this.pickAt(at.x, at.y, 16);
     const id = hit?.kind === 'sat' ? hit.id : null;
     if (id !== this.hoveredId) {
       this.hoveredId = id;
       this.applyStyles();
     }
     this.renderer.domElement.style.cursor = hit ? 'pointer' : '';
-    this.opts.onHover(hit ? { name: this.hitName(hit), x: e.clientX, y: e.clientY } : null);
-  };
+    this.opts.onHover(hit ? { name: this.hitName(hit), x: at.x, y: at.y } : null);
+  }
 
   private onPointerLeave = () => {
+    this.pendingHover = null;
     if (this.hoveredId) {
       this.hoveredId = null;
       this.applyStyles();
@@ -882,6 +921,11 @@ export class Globe {
 
   private animate = () => {
     this.frameId = requestAnimationFrame(this.animate);
+    // At most ~60 fps: on 120/144 Hz screens, drawing every refresh doubles
+    // the work for no visible difference (the 2 ms slack absorbs timer jitter).
+    const frameStart = performance.now();
+    if (frameStart - this.lastFrameAt < 1000 / 60 - 2) return;
+    this.lastFrameAt = frameStart;
     const { clock } = this.opts;
     clock.tick();
     const now = clock.now();
@@ -926,6 +970,7 @@ export class Globe {
     }
 
     this.updateLayers(nowMs);
+    this.updateHover();
     this.updateTrajectory(nowMs);
     this.horizonTest([...this.trajIcons, this.observerIcon]);
 

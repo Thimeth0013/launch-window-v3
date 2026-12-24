@@ -60,7 +60,18 @@ export default function SatelliteScene({
   const [follow, setFollow] = useState(() => selectedId !== null);
   const [category, setCategory] = useState<SatCategory | 'all'>('all');
   const [search, setSearch] = useState('');
-  const [hover, setHover] = useState<{ name: string; x: number; y: number } | null>(null);
+  // Hover goes straight to the tooltip, not through this component's state —
+  // otherwise the whole tracker re-renders on every mouse move over a satellite.
+  const hoverSinkRef = useRef<(hit: HoverHit) => void>(() => {});
+  // Satellite layers (Starlink, GPS, military…): status per layer, and each
+  // layer's satellites once downloaded — kept when switched off, so turning
+  // it back on is instant.
+  const [layerState, setLayerState] = useState<Record<string, LayerStatus>>({});
+  const [layerData, setLayerData] = useState<
+    Record<string, { sats: ConstellationSat[]; fetchedAt: string; missingGroups: string[] }>
+  >({});
+  // Sub-filter: per layer, the CelesTrak groups switched off (e.g. comms → ['qianfan']).
+  const [hiddenGroups, setHiddenGroups] = useState<Record<string, string[]>>({});
   // One tool window at a time. 'auto' = nothing chosen yet: the launch window
   // starts open on desktop when there's a trajectory, everything else closed.
   const [win, setWin] = useState<WindowId | null | 'auto'>('auto');
@@ -204,7 +215,7 @@ export default function SatelliteScene({
     const globe = new Globe(container, {
       trajectory,
       clock,
-      onHover: setHover,
+      onHover: (hit) => hoverSinkRef.current(hit),
       onPick: handlePick,
       onUserRotate: () => setFollow(false),
       metElements: () => [metRef.current, mobileMetRef.current],
@@ -432,15 +443,29 @@ export default function SatelliteScene({
         </TrackerWindow>
       )}
 
-      {/* Hover tooltip (mouse only) */}
-      {hover && (
-        <div className="pointer-events-none fixed z-50" style={{ left: hover.x + 14, top: hover.y - 10 }}>
-          <div className="border border-white/25 bg-[#050505] px-2.5 py-1 shadow-[4px_4px_0_rgba(255,255,255,0.1)]">
-            <span className="mr-2 inline-block h-1.5 w-1.5 bg-[#18bbf7] align-middle" />
-            <span className="align-middle font-mono text-[10px] uppercase tracking-[0.15em] text-white">{hover.name}</span>
-          </div>
-        </div>
-      )}
+      <HoverTooltip sinkRef={hoverSinkRef} />
+    </div>
+  );
+}
+
+type HoverHit = { name: string; x: number; y: number } | null;
+
+/** Hover tooltip (mouse only). Owns its state; the globe feeds it through `sinkRef`. */
+function HoverTooltip({ sinkRef }: { sinkRef: React.RefObject<(hit: HoverHit) => void> }) {
+  const [hover, setHover] = useState<HoverHit>(null);
+  useEffect(() => {
+    sinkRef.current = setHover;
+    return () => {
+      sinkRef.current = () => {};
+    };
+  }, [sinkRef]);
+  if (!hover) return null;
+  return (
+    <div className="pointer-events-none fixed z-50" style={{ left: hover.x + 14, top: hover.y - 10 }}>
+      <div className="border border-white/25 bg-[#050505] px-2.5 py-1 shadow-[4px_4px_0_rgba(255,255,255,0.1)]">
+        <span className="mr-2 inline-block h-1.5 w-1.5 bg-[#18bbf7] align-middle" />
+        <span className="align-middle font-mono text-[10px] uppercase tracking-[0.15em] text-white">{hover.name}</span>
+      </div>
     </div>
   );
 }
