@@ -120,6 +120,17 @@ export function orbitPath(o: Orbiter, date: Date, points = 240): Vec3[] {
   return out;
 }
 
+/**
+ * How much ground track the globe draws for a selected satellite, either side
+ * of now (minutes): one full orbit in total, capped at 12 h each way so slow
+ * orbits (geostationary, Chandra's 64 h loop) stay readable. The detail
+ * panel's legend states the same span.
+ */
+export const GROUND_TRACK_MAX_HALF_MIN = 12 * 60;
+export function groundTrackHalfSpanMin(o: Orbiter): number {
+  return Math.min(o.periodMin / 2, GROUND_TRACK_MAX_HALF_MIN);
+}
+
 /** Sub-satellite points (lat/lon) from `fromMin` to `toMin` minutes around `date`. */
 export function groundTrack(o: Orbiter, date: Date, fromMin: number, toMin: number, points = 240) {
   const out: { lat: number; lon: number }[] = [];

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { ChevronDown, ChevronUp, Crosshair, MapPin, Sun, Moon, X } from 'lucide-react';
-import { stateAt, isSunlit, type Orbiter, type SatState } from '@/app/lib/satellites/orbit';
+import { stateAt, isSunlit, groundTrackHalfSpanMin, GROUND_TRACK_MAX_HALF_MIN, type Orbiter, type SatState } from '@/app/lib/satellites/orbit';
 import { CATEGORY_LABELS } from '@/app/lib/satellites/catalog';
 import type { VisualPass } from '@/app/lib/services/n2yoService';
 import type { SimClock } from './simClock';
@@ -88,6 +88,8 @@ export default function SatelliteDetailPanel(props: Props) {
           <div className="font-mono text-[8px] uppercase tracking-widest text-zinc-500">Lighting</div>
         </div>
       </div>
+
+      <LineLegend orbiter={orbiter} />
 
       {/* Everything else — behind the expand button so the card stays small */}
       <div className={`min-h-0 flex-1 overflow-y-auto overscroll-contain ${expanded ? 'max-h-[45dvh] md:max-h-[calc(100dvh-14rem)]' : 'hidden'}`}>
@@ -204,6 +206,28 @@ function Passes({ orbiter, observer, geoStatus, onLocate }: Props) {
         </>
       )}
     </div>
+  );
+}
+
+/** What the two orange lines on the globe are. Always visible: both appear as soon as a satellite is selected. */
+function LineLegend({ orbiter }: { orbiter: Orbiter }) {
+  const capped = groundTrackHalfSpanMin(orbiter) >= GROUND_TRACK_MAX_HALF_MIN;
+  return (
+    <ul className="space-y-1 border-b border-white/10 px-4 py-2.5 text-[11px] leading-snug text-zinc-300">
+      <li className="flex items-center gap-2.5">
+        <span aria-hidden className="inline-block h-0.5 w-5 shrink-0 bg-[#FF6B35]" />
+        <span>
+          <span className="font-semibold text-white">Orbit</span> — its path through space
+        </span>
+      </li>
+      <li className="flex items-center gap-2.5">
+        <span aria-hidden className="inline-block h-0 w-5 shrink-0 border-t-2 border-dashed border-[#FF6B35]/80" />
+        <span>
+          <span className="font-semibold text-white">Ground track</span> — the spot on Earth right below it,{' '}
+          {capped ? '12 h back and ahead' : 'over one orbit'}
+        </span>
+      </li>
+    </ul>
   );
 }
 

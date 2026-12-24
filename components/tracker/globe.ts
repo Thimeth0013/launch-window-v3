@@ -5,6 +5,7 @@ import {
   earthRotation,
   orbitPath,
   groundTrack,
+  groundTrackHalfSpanMin,
   sunDirection,
   type Orbiter,
   type Vec3,
@@ -630,10 +631,17 @@ export class Globe {
   private rebuildGroundTrack(viz: SatViz, now: Date) {
     this.clearGroundTrack();
     // A full orbit around now, capped so slow (GEO/HEO) orbits stay readable.
-    const half = Math.min(viz.orbiter.periodMin / 2, 12 * 60);
+    const half = groundTrackHalfSpanMin(viz.orbiter);
     const pts = groundTrack(viz.orbiter, now, -half, half, 360).map((p) => geoToScene({ lat: p.lat, lon: p.lon, altKm: 0 }));
     if (pts.length > 1) {
-      this.groundTrack = lineFrom(pts, ORANGE, 0.55);
+      // Dashed, so it reads as a different thing from the (solid) orbit line —
+      // the detail panel's legend shows both.
+      const line = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(pts),
+        new THREE.LineDashedMaterial({ color: ORANGE, dashSize: 0.3, gapSize: 0.2, transparent: true, opacity: 0.8 })
+      );
+      line.computeLineDistances();
+      this.groundTrack = line;
       this.earthFrame.add(this.groundTrack);
     }
     this.trackBuiltAt = now.getTime();
