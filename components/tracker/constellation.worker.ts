@@ -1,11 +1,12 @@
 /// <reference lib="webworker" />
-// Propagates a whole constellation (10,000+ Starlinks) off the main thread.
+// Propagates a whole satellite layer (11,000+ Starlinks) off the main thread.
+// One worker per layer.
 // The globe asks for positions a few times a second and extrapolates between
 // answers with each satellite's velocity, so rendering never waits on SGP4.
-import { twoline2satrec, propagate, type SatRec, type PositionAndVelocity } from 'satellite.js';
+import { json2satrec, propagate, type OMMJsonObject, type SatRec, type PositionAndVelocity } from 'satellite.js';
 
 type InMsg =
-  | { type: 'init'; lines: string[] } // line1, line2, line1, line2, …
+  | { type: 'init'; omms: OMMJsonObject[] } // OMM, not TLE: 6-digit NORAD ids don't fit TLEs
   | { type: 'propagate'; t: number }; // simulated time, ms
 
 let satrecs: (SatRec | null)[] = [];
@@ -14,9 +15,9 @@ self.onmessage = (e: MessageEvent<InMsg>) => {
   const msg = e.data;
   if (msg.type === 'init') {
     satrecs = [];
-    for (let i = 0; i + 1 < msg.lines.length; i += 2) {
+    for (const omm of msg.omms) {
       try {
-        satrecs.push(twoline2satrec(msg.lines[i], msg.lines[i + 1]));
+        satrecs.push(json2satrec(omm));
       } catch {
         satrecs.push(null);
       }

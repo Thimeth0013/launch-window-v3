@@ -23,7 +23,7 @@ export default function TrackerWindow({ title, open, onClose, isDesktop, tall, c
   if (isDesktop) {
     if (!open) return null;
     return (
-      <section aria-label={title} className="pointer-events-none absolute top-20 bottom-6 left-24 z-20 flex w-80 items-start">
+      <section aria-label={title} className="pointer-events-none absolute top-20 bottom-6 left-24 z-20 flex w-96 items-start">
         <div className="pointer-events-auto flex max-h-full min-h-0 w-full flex-col border border-white/10 bg-black/80 backdrop-blur-md">
           <WindowHeader title={title} onClose={onClose} />
           <div className="flex min-h-0 flex-1 flex-col">{children}</div>

@@ -1,8 +1,9 @@
 import mongoose, { Schema, Model } from 'mongoose';
 
-// Whole-constellation TLE files (e.g. every Starlink), as published by
-// CelesTrak. One document per group; the raw 3-line TLE text is ~2 MB for
-// Starlink, well under Mongo's 16 MB document limit.
+// Whole satellite layers (e.g. every Starlink), as published by CelesTrak.
+// One document per layer (`group` holds the layer id, see satellites/layers.ts);
+// `text` is OMM CSV, ~1.7 MB for Starlink, well under Mongo's 16 MB limit.
+// Older documents hold TLE text; the service ignores them (no CSV header).
 const constellationTleSchema = new Schema(
   {
     group: { type: String, required: true, unique: true },

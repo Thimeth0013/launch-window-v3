@@ -6,6 +6,7 @@ import { stateAt, type Orbiter } from '@/app/lib/satellites/orbit';
 import { CATEGORY_LABELS, type SatCategory } from '@/app/lib/satellites/catalog';
 import type { SimClock } from './simClock';
 import type { ConstellationSat } from './constellation';
+import { getLayer } from '@/app/lib/satellites/layers';
 
 const CONSTELLATION_LIMIT = 50;
 
@@ -21,14 +22,13 @@ interface Props {
   selectedId: string | null;
   onSelect: (id: string) => void;
   clock: SimClock;
-  /** Search over a whole constellation layer (e.g. every Starlink). */
+  /** Search over every satellite layer that's on (Starlink, GPS…). */
   constellation?: {
-    label: string;
+    /** At least one layer is on. */
     loaded: boolean;
-    loading: boolean;
     matches: ConstellationSat[];
     onPick: (s: ConstellationSat) => void;
-    onEnable: () => void;
+    onOpenLayers: () => void;
   };
 }
 
@@ -130,7 +130,7 @@ export default function SatelliteListPanel({
         {constellation && searching && matches.length > 0 && (
           <>
             <li className="sticky top-0 z-[1] border-b border-white/10 bg-[#0a0a0a] px-4 py-2 font-mono text-[9px] font-black uppercase tracking-[0.25em] text-zinc-400">
-              {constellation.label} · {matches.length.toLocaleString('en-US')} match{matches.length === 1 ? '' : 'es'}
+              Layers · {matches.length.toLocaleString('en-US')} match{matches.length === 1 ? '' : 'es'}
               {matches.length > CONSTELLATION_LIMIT && <span className="font-normal text-zinc-600"> · first {CONSTELLATION_LIMIT}</span>}
             </li>
             {matches.slice(0, CONSTELLATION_LIMIT).map((s) => (
@@ -140,10 +140,12 @@ export default function SatelliteListPanel({
                   onClick={() => constellation.onPick(s)}
                   className="flex w-full items-center gap-3 border-b border-white/5 px-4 py-2.5 text-left transition-colors hover:bg-white/4 active:bg-white/4"
                 >
-                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#dfe7ef]" aria-hidden />
+                  <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: getLayer(s.layer)?.colour }} aria-hidden />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[13px] font-bold text-white">{s.name}</span>
-                    <span className="block font-mono text-[9px] uppercase tracking-widest text-zinc-500">NORAD {s.id}</span>
+                    <span className="block font-mono text-[9px] uppercase tracking-widest text-zinc-500">
+                      NORAD {s.id} · {getLayer(s.layer)?.label}
+                    </span>
                   </span>
                   <span className="shrink-0 font-mono text-[9px] uppercase tracking-widest text-zinc-500">Track</span>
                 </button>
@@ -154,15 +156,14 @@ export default function SatelliteListPanel({
         {constellation && searching && !constellation.loaded && (
           <li className="px-4 py-4">
             <p className="text-[12px] leading-relaxed text-zinc-400">
-              Looking for a {constellation.label} satellite? Turn on the {constellation.label} layer to search all of them.
+              Looking for a Starlink, GPS or other satellite? Turn on its layer to search all of them.
             </p>
             <button
               type="button"
-              onClick={constellation.onEnable}
-              disabled={constellation.loading}
-              className="mt-2 border border-white/15 px-3 py-2 font-mono text-[10px] font-black uppercase tracking-widest text-white hover:border-white/40 disabled:animate-pulse"
+              onClick={constellation.onOpenLayers}
+              className="mt-2 border border-white/15 px-3 py-2 font-mono text-[10px] font-black uppercase tracking-widest text-white hover:border-white/40"
             >
-              {constellation.loading ? 'Loading…' : `Show all ${constellation.label}`}
+              Open layers
             </button>
           </li>
         )}

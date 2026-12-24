@@ -8,7 +8,9 @@ import type { Trajectory } from '../../app/lib/launch/trajectory';
 import { makeOrbiter, type Orbiter } from '../../app/lib/satellites/orbit';
 import { CATEGORY_LABELS, type SatCategory, type TrackedSatellite } from '../../app/lib/satellites/catalog';
 import { Globe, type PickHit } from '../tracker/globe';
-import { parseTleText, type ConstellationSat } from '../tracker/constellation';
+import { parseOmmCsv, type ConstellationSat } from '../tracker/constellation';
+import { SAT_LAYERS, getLayer } from '../../app/lib/satellites/layers';
+import LayersPanel, { type LayerStatus } from '../tracker/LayersPanel';
 import TrackerMenu, { ConstellationIcon, type MenuItem } from '../tracker/TrackerMenu';
 import TrackerWindow from '../tracker/TrackerWindow';
 import SimStatus from '../tracker/SimStatus';
@@ -59,11 +61,6 @@ export default function SatelliteScene({
   const [category, setCategory] = useState<SatCategory | 'all'>('all');
   const [search, setSearch] = useState('');
   const [hover, setHover] = useState<{ name: string; x: number; y: number } | null>(null);
-  const [starlink, setStarlink] = useState<ConstellationState>({ status: 'off' });
-  // Parsed once, reused when the layer is toggled back on.
-  const starlinkRef = useRef<{ sats: ConstellationSat[]; fetchedAt: string } | null>(null);
-  // Same list as state, so the search can render matches from it.
-  const [starlinkSats, setStarlinkSats] = useState<ConstellationSat[] | null>(null);
   // One tool window at a time. 'auto' = nothing chosen yet: the launch window
   // starts open on desktop when there's a trajectory, everything else closed.
   const [win, setWin] = useState<WindowId | null | 'auto'>('auto');
@@ -79,20 +76,21 @@ export default function SatelliteScene({
     if (id && !window.matchMedia(DESKTOP_QUERY).matches) setWin(null);
   }, []);
 
-  // A Starlink picked on the globe or from the search becomes a tracked
-  // satellite (its TLE is already here), so it gets an orbit, details and
-  // passes like the rest.
+  // A layer satellite picked on the globe or from the search becomes a
+  // tracked satellite (its elements are already here), so it gets an orbit,
+  // details and passes like the rest.
   const trackConstellationSat = useCallback(
     (s: ConstellationSat) => {
-      const fetchedAt = starlinkRef.current?.fetchedAt ?? new Date().toISOString();
+      const fetchedAt = layerData[s.layer]?.fetchedAt ?? new Date().toISOString();
+      const category = getLayer(s.layer)?.category ?? 'custom';
       setCustom((prev) =>
         prev.some((x) => x.id === s.id)
           ? prev
-          : [...prev, { id: s.id, name: s.name, category: 'starlink', line1: s.line1, line2: s.line2, fetchedAt }]
+          : [...prev, { id: s.id, name: s.name, category, line1: '', line2: '', omm: s.omm, fetchedAt }]
       );
       select(s.id);
     },
-    [select]
+    [select, layerData]
   );
 
   const handlePick = useCallback(
@@ -104,35 +102,100 @@ export default function SatelliteScene({
     [select, trackConstellationSat]
   );
 
-  const toggleStarlink = useCallback(async () => {
-    const globe = globeRef.current;
-    if (!globe || starlink.status === 'loading') return;
-    if (starlink.status === 'on') {
-      globe.setConstellation(null);
-      setStarlink((s) => ({ ...s, status: 'off' }));
-      return;
+  const setStatus = (id: string, next: LayerStatus) => setLayerState((prev) => ({ ...prev, [id]: next }));
+
+  const toggleLayer = useCallback(
+    async (id: string) => {
+      const globe = globeRef.current;
+      const layer = getLayer(id);
+      const current = layerState[id];
+      if (!globe || !layer || current?.status === 'loading') return;
+      if (current?.status === 'on') {
+        globe.setLayer(id, null);
+        setStatus(id, { ...current, status: 'off' });
+        return;
+      }
+      const cached = layerData[id];
+      if (cached) {
+        globe.setLayer(id, cached.sats, layer.colour);
+        setStatus(id, { status: 'on', count: cached.sats.length, fetchedAt: cached.fetchedAt });
+        return;
+      }
+      setStatus(id, { status: 'loading' });
+      try {
+        const r = await fetch(`/api/satellites/constellation?layer=${encodeURIComponent(id)}`);
+        if (!r.ok) {
+          // 503 carries when the server will next ask CelesTrak.
+          const body = (await r.json().catch(() => null)) as { retryAt?: string | null } | null;
+          setStatus(id, { status: 'error', retryAt: body?.retryAt ?? undefined });
+          return;
+        }
+        const sats = parseOmmCsv(await r.text(), id);
+        if (!sats.length) throw new Error('empty');
+        const fetchedAt = r.headers.get('X-Fetched-At') ?? new Date().toISOString();
+        const missingGroups = (r.headers.get('X-Missing-Groups') ?? '').split(',').filter(Boolean);
+        setLayerData((prev) => ({ ...prev, [id]: { sats, fetchedAt, missingGroups } }));
+        globeRef.current?.setLayer(id, sats, layer.colour);
+        setStatus(id, { status: 'on', count: sats.length, fetchedAt });
+      } catch {
+        setStatus(id, { status: 'error' });
+      }
+    },
+    [layerState, layerData]
+  );
+
+  const allLayersOff = useCallback(() => {
+    for (const [id, st] of Object.entries(layerState)) {
+      if (st.status !== 'on') continue;
+      globeRef.current?.setLayer(id, null);
+      setStatus(id, { ...st, status: 'off' });
     }
-    if (starlinkRef.current) {
-      const { sats, fetchedAt } = starlinkRef.current;
-      globe.setConstellation(sats);
-      setStarlink({ status: 'on', count: sats.length, fetchedAt });
-      return;
+  }, [layerState]);
+
+  // Satellites shown from the layers that are on, after their sub-filters
+  // (a satellite in two layers appears twice).
+  const onLayerSats = useMemo(
+    () =>
+      SAT_LAYERS.flatMap((l) => {
+        if (layerState[l.id]?.status !== 'on') return [];
+        const sats = layerData[l.id]?.sats ?? [];
+        const hidden = hiddenGroups[l.id];
+        return hidden?.length ? sats.filter((s) => !hidden.includes(s.group)) : sats;
+      }),
+    [layerState, layerData, hiddenGroups]
+  );
+
+  // Push sub-filters to the globe (also re-applied when a layer is switched back on).
+  useEffect(() => {
+    for (const l of SAT_LAYERS) {
+      if (layerState[l.id]?.status !== 'on') continue;
+      globeRef.current?.setLayerFilter(l.id, new Set(hiddenGroups[l.id] ?? []));
     }
-    setStarlink({ status: 'loading' });
-    try {
-      const r = await fetch('/api/satellites/constellation?group=starlink');
-      if (!r.ok) throw new Error(String(r.status));
-      const sats = parseTleText(await r.text());
-      if (!sats.length) throw new Error('empty');
-      const fetchedAt = r.headers.get('X-Fetched-At') ?? new Date().toISOString();
-      starlinkRef.current = { sats, fetchedAt };
-      setStarlinkSats(sats);
-      globeRef.current?.setConstellation(sats);
-      setStarlink({ status: 'on', count: sats.length, fetchedAt });
-    } catch {
-      setStarlink({ status: 'error' });
+  }, [layerState, hiddenGroups]);
+
+  const toggleGroup = useCallback((layerId: string, group: string) => {
+    setHiddenGroups((prev) => {
+      const hidden = prev[layerId] ?? [];
+      return { ...prev, [layerId]: hidden.includes(group) ? hidden.filter((g) => g !== group) : [...hidden, group] };
+    });
+  }, []);
+  const showOnlyGroups = useCallback((layerId: string, groups: string[] | 'all') => {
+    const all = getLayer(layerId)?.groups.map((g) => g.id) ?? [];
+    setHiddenGroups((prev) => ({ ...prev, [layerId]: groups === 'all' ? [] : all.filter((g) => !groups.includes(g)) }));
+  }, []);
+
+  // Per layer: satellites in each group (for the sub-filter rows).
+  const groupCounts = useMemo(() => {
+    const out: Record<string, Record<string, number>> = {};
+    for (const [id, d] of Object.entries(layerData)) {
+      const counts: Record<string, number> = {};
+      for (const s of d.sats) if (s.group) counts[s.group] = (counts[s.group] ?? 0) + 1;
+      out[id] = counts;
     }
-  }, [starlink.status]);
+    return out;
+  }, [layerData]);
+  const layersLoading = SAT_LAYERS.some((l) => layerState[l.id]?.status === 'loading');
+  const layersFailed = SAT_LAYERS.some((l) => layerState[l.id]?.status === 'error');
 
   /* ── Globe lifecycle ───────────────────────────────────────────── */
   useEffect(() => {
@@ -183,12 +246,24 @@ export default function SatelliteScene({
   /* ── Track a satellite found by "What's above me" ──────────────── */
   const trackedIds = useMemo(() => new Set(orbiters.map((o) => o.sat.id)), [orbiters]);
 
-  // Search also covers the whole Starlink layer once it's loaded.
+  // Search also covers every layer that's on.
   const constellationMatches = useMemo(() => {
     const q = normalise(search);
-    if (!starlinkSats || q.length < 2 || (category !== 'all' && category !== 'starlink')) return [];
-    return starlinkSats.filter((s) => !trackedIds.has(s.id) && (normalise(s.name).includes(q) || s.id.startsWith(q)));
-  }, [starlinkSats, search, category, trackedIds]);
+    if (!onLayerSats.length || q.length < 2 || category !== 'all') return [];
+    const seen = new Set<string>();
+    return onLayerSats.filter((s) => {
+      if (trackedIds.has(s.id) || seen.has(s.id) || !(normalise(s.name).includes(q) || s.id.startsWith(q))) return false;
+      seen.add(s.id);
+      return true;
+    });
+  }, [onLayerSats, search, category, trackedIds]);
+
+  // Everything on the globe: tracked satellites plus the layers that are on, each satellite once.
+  const satCount = useMemo(() => {
+    const ids = new Set(trackedIds);
+    for (const s of onLayerSats) ids.add(s.id);
+    return ids.size;
+  }, [trackedIds, onLayerSats]);
   const trackById = useCallback(
     async (id: string) => {
       if (trackedIds.has(id)) return;
@@ -221,14 +296,14 @@ export default function SatelliteScene({
   const menu: MenuItem[] = [
     { id: 'list', label: 'Satellites', short: 'List', icon: <Satellite className="h-4 w-4" />, active: activeWin === 'list', onClick: () => toggleWin('list') },
     {
-      id: 'starlink',
-      label: starlink.status === 'error' ? 'All Starlink (failed — retry)' : 'All Starlink',
-      short: 'Starlink',
+      id: 'layers',
+      label: layersFailed ? 'Satellite layers (one failed to load)' : 'Satellite layers',
+      short: 'Layers',
       icon: <ConstellationIcon />,
-      active: starlink.status === 'on',
-      busy: starlink.status === 'loading',
-      alert: starlink.status === 'error',
-      onClick: toggleStarlink,
+      active: activeWin === 'layers',
+      busy: layersLoading,
+      alert: layersFailed,
+      onClick: () => toggleWin('layers'),
     },
     { id: 'above', label: "What's above me", short: 'Above', icon: <Radar className="h-4 w-4" />, active: activeWin === 'above', onClick: () => toggleWin('above') },
     { id: 'time', label: 'Time', short: 'Time', icon: <Clock3 className="h-4 w-4" />, active: activeWin === 'time', onClick: () => toggleWin('time') },
@@ -271,7 +346,10 @@ export default function SatelliteScene({
             <TrackerMenu items={menu} />
           </div>
           {/* Rendered for one layout only, so its pass lookup runs once. */}
-          {detail && <div className="absolute top-20 right-8 bottom-6 z-10 flex items-start">{detail}</div>}
+          {detail && <div className="absolute top-20 right-8 bottom-28 z-10 flex items-start">{detail}</div>}
+          <div className="absolute right-8 bottom-6 z-10">
+            <SatCount count={satCount} />
+          </div>
         </>
       )}
 
@@ -279,6 +357,9 @@ export default function SatelliteScene({
       {!isDesktop && (
         <div className="absolute inset-x-0 bottom-0 z-10 flex flex-col items-center gap-2 px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))]">
           {detail}
+          <div className="self-end">
+            <SatCount count={satCount} compact />
+          </div>
           <TrackerMenu items={menu} />
         </div>
       )}
@@ -297,13 +378,29 @@ export default function SatelliteScene({
           onSelect={select}
           clock={clock}
           constellation={{
-            label: 'Starlink',
-            loaded: starlinkSats !== null,
-            loading: starlink.status === 'loading',
+            loaded: onLayerSats.length > 0,
             matches: constellationMatches,
             onPick: trackConstellationSat,
-            onEnable: toggleStarlink,
+            onOpenLayers: () => setWin('layers'),
           }}
+        />
+      </TrackerWindow>
+
+      <TrackerWindow
+        title="Satellite layers"
+        open={activeWin === 'layers'}
+        onClose={closeWin}
+        isDesktop={isDesktop}
+      >
+        <LayersPanel
+          state={layerState}
+          groupCounts={groupCounts}
+          missingGroups={Object.fromEntries(Object.entries(layerData).map(([id, d]) => [id, d.missingGroups]))}
+          hiddenGroups={hiddenGroups}
+          onToggleGroup={toggleGroup}
+          onShowOnly={showOnlyGroups}
+          onToggle={toggleLayer}
+          onAllOff={allLayersOff}
         />
       </TrackerWindow>
 
@@ -348,11 +445,24 @@ export default function SatelliteScene({
   );
 }
 
-type WindowId = 'list' | 'above' | 'time' | 'launch';
+type WindowId = 'list' | 'layers' | 'above' | 'time' | 'launch';
 
-type ConstellationState =
-  | { status: 'off' | 'loading' | 'error'; count?: number; fetchedAt?: string }
-  | { status: 'on'; count: number; fetchedAt: string };
+/** How many satellites are on the globe right now (tracked + layers, each once). */
+function SatCount({ count, compact }: { count: number; compact?: boolean }) {
+  return (
+    <div
+      aria-live="polite"
+      className={`pointer-events-none border border-white/10 bg-black/75 text-right backdrop-blur-md ${compact ? 'px-2.5 py-1' : 'px-3 py-2'}`}
+    >
+      <span className={`block font-mono font-semibold tabular-nums text-white ${compact ? 'text-[13px]' : 'text-lg leading-tight'}`}>
+        {count.toLocaleString('en-US')}
+      </span>
+      <span className="block font-mono text-[9px] uppercase tracking-[0.2em] text-zinc-500">
+        {count === 1 ? 'satellite' : 'satellites'}{compact ? '' : ' on the globe'}
+      </span>
+    </div>
+  );
+}
 
 /** Case/space/punctuation-insensitive form for search ("starlink 31938" ↔ "STARLINK-31938"). */
 function normalise(s: string): string {

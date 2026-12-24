@@ -241,7 +241,10 @@ type Controls = {
 const ORBIT_REBUILD_MS = 6 * 60 * 60 * 1000; // inertial orbits precess slowly
 
 interface ConstellationLayer {
+  id: string;
   sats: ConstellationSat[];
+  /** 1 = hidden by the layer's sub-filter; null = all shown. */
+  mask: Uint8Array | null;
   points: THREE.Points;
   /** Scene-space positions, written every frame. */
   attr: Float32Array;
@@ -279,7 +282,8 @@ export class Globe {
   private trackBuiltAt = 0;
   private observerIcon: THREE.Sprite | null = null;
   private abovePoints: THREE.Points | null = null;
-  private constellation: ConstellationLayer | null = null;
+  /** Satellite layers (Starlink, GPS…), drawn in the order they were turned on. */
+  private layers = new Map<string, ConstellationLayer>();
 
   private trajObjects: THREE.Object3D[] = [];
   private trajIcons: THREE.Sprite[] = [];
@@ -405,7 +409,6 @@ export class Globe {
       this.fly = { from: this.camera.position.clone(), start: performance.now() };
       this.introStart = -Infinity; // the fly replaces the intro; running both makes the camera jump
     }
-
     this.applyStyles();
   }
 
@@ -448,17 +451,18 @@ export class Globe {
   }
 
   /**
-   * Draw a whole constellation as dots (null removes it). Positions come from
-   * a worker a few times a second; in between each dot moves along its
-   * velocity, so motion stays smooth even at high playback rates.
+   * Draw a satellite layer as dots in `colour` (null removes it). Positions
+   * come from the layer's worker a few times a second; in between each dot
+   * moves along its velocity, so motion stays smooth even at high playback rates.
    */
-  setConstellation(sats: ConstellationSat[] | null) {
-    if (this.constellation) {
-      this.constellation.worker.terminate();
-      this.scene.remove(this.constellation.points);
-      this.constellation.points.geometry.dispose();
-      (this.constellation.points.material as THREE.Material).dispose();
-      this.constellation = null;
+  setLayer(id: string, sats: ConstellationSat[] | null, colour = '#dfe7ef') {
+    const old = this.layers.get(id);
+    if (old) {
+      old.worker.terminate();
+      this.scene.remove(old.points);
+      old.points.geometry.dispose();
+      (old.points.material as THREE.Material).dispose();
+      this.layers.delete(id);
     }
     if (!sats?.length) return;
 
@@ -467,28 +471,47 @@ export class Globe {
     geo.setAttribute('position', new THREE.BufferAttribute(attr, 3).setUsage(THREE.DynamicDrawUsage));
     const points = new THREE.Points(
       geo,
-      new THREE.PointsMaterial({ color: 0xdfe7ef, size: 2.2, sizeAttenuation: false, transparent: true, opacity: 0.8 })
+      new THREE.PointsMaterial({ color: new THREE.Color(colour), size: 2.4, sizeAttenuation: false, transparent: true, opacity: 0.85 })
     );
     points.frustumCulled = false; // positions change every frame; skip bounding-sphere upkeep
     this.scene.add(points);
 
     const worker = new Worker(new URL('./constellation.worker.ts', import.meta.url), { type: 'module' });
-    const layer: ConstellationLayer = { sats, points, attr, worker, ready: false, busy: false, lastRequest: 0, base: null };
+    const layer: ConstellationLayer = { id, sats, mask: null, points, attr, worker, ready: false, busy: false, lastRequest: 0, base: null };
     worker.onmessage = (e: MessageEvent) => {
-      if (this.constellation !== layer) return;
+      if (this.layers.get(id) !== layer) return;
       if (e.data.type === 'ready') layer.ready = true;
       if (e.data.type === 'positions') {
         layer.base = { t: e.data.t, pos: e.data.pos, vel: e.data.vel };
         layer.busy = false;
       }
     };
-    worker.postMessage({ type: 'init', lines: sats.flatMap((s) => [s.line1, s.line2]) });
-    this.constellation = layer;
+    worker.postMessage({ type: 'init', omms: sats.map((s) => s.omm) });
+    this.layers.set(id, layer);
+  }
+
+  /**
+   * Hide the layer's satellites whose CelesTrak group is in `hidden` (the
+   * ledger's sub-filter). The worker keeps propagating all of them; hidden
+   * dots are just parked inside the Earth, so switching back is instant.
+   */
+  setLayerFilter(id: string, hidden: ReadonlySet<string> | null) {
+    const layer = this.layers.get(id);
+    if (!layer) return;
+    if (!hidden?.size) {
+      layer.mask = null;
+      return;
+    }
+    const mask = new Uint8Array(layer.sats.length);
+    layer.sats.forEach((s, i) => {
+      if (hidden.has(s.group)) mask[i] = 1;
+    });
+    layer.mask = mask;
   }
 
   dispose() {
     this.disposed = true;
-    this.setConstellation(null);
+    for (const id of [...this.layers.keys()]) this.setLayer(id, null);
     cancelAnimationFrame(this.frameId);
     window.removeEventListener('resize', this.onResize);
     const el = this.renderer.domElement;
@@ -692,14 +715,16 @@ export class Globe {
     const last = this.flightPath[this.flightPath.length - 1];
     this.rocket.userData.hidden = !!last && met > last.t;
 
-
     const text = formatMet(met);
     for (const el of this.opts.metElements?.() ?? []) if (el) el.textContent = text;
   }
 
-  private updateConstellation(nowMs: number) {
-    const layer = this.constellation;
-    if (!layer?.ready) return;
+  private updateLayers(nowMs: number) {
+    for (const layer of this.layers.values()) this.updateLayer(layer, nowMs);
+  }
+
+  private updateLayer(layer: ConstellationLayer, nowMs: number) {
+    if (!layer.ready) return;
 
     // Ask for fresh positions: ~1/s at live speed, ~5/s when the clock runs
     // fast, and straight away after a big jump (scrubbing).
@@ -716,10 +741,11 @@ export class Globe {
     if (!base) return;
     const dt = (nowMs - base.t) / 1000;
     const { pos, vel } = base;
+    const { mask } = layer;
     const out = layer.attr;
-    for (let j = 0; j < out.length; j += 3) {
+    for (let j = 0, i = 0; j < out.length; j += 3, i++) {
       const x = pos[j];
-      if (Number.isNaN(x)) {
+      if (Number.isNaN(x) || (mask && mask[i])) {
         out[j] = out[j + 1] = out[j + 2] = 0; // inside the globe, so never drawn
         continue;
       }
@@ -767,7 +793,7 @@ export class Globe {
 
   /**
    * Nearest thing under the pointer within `radiusPx`: a tracked satellite
-   * first, otherwise a constellation dot.
+   * first, otherwise the nearest dot in any layer.
    */
   private pickAt(clientX: number, clientY: number, radiusPx: number): PickHit | null {
     const rect = this.renderer.domElement.getBoundingClientRect();
@@ -783,23 +809,24 @@ export class Globe {
     }
     if (bestId) return { kind: 'sat', id: bestId };
 
-    const layer = this.constellation;
-    if (!layer?.base) return null;
-    const a = layer.attr;
     const p = new THREE.Vector3();
-    let bestIdx = -1;
+    let best: ConstellationSat | null = null;
     bestD = Math.min(radiusPx, 12);
-    for (let i = 0; i < layer.sats.length; i++) {
-      const j = i * 3;
-      if (a[j] === 0 && a[j + 1] === 0 && a[j + 2] === 0) continue;
-      p.set(a[j], a[j + 1], a[j + 2]);
-      const d = this.screenDistance(p, rect, clientX, clientY);
-      if (d < bestD && !this.occluded(p)) {
-        bestD = d;
-        bestIdx = i;
+    for (const layer of this.layers.values()) {
+      if (!layer.base) continue;
+      const a = layer.attr;
+      for (let i = 0; i < layer.sats.length; i++) {
+        const j = i * 3;
+        if (a[j] === 0 && a[j + 1] === 0 && a[j + 2] === 0) continue;
+        p.set(a[j], a[j + 1], a[j + 2]);
+        const d = this.screenDistance(p, rect, clientX, clientY);
+        if (d < bestD && !this.occluded(p)) {
+          bestD = d;
+          best = layer.sats[i];
+        }
       }
     }
-    return bestIdx >= 0 ? { kind: 'constellation', sat: layer.sats[bestIdx] } : null;
+    return best ? { kind: 'constellation', sat: best } : null;
   }
 
   private hitName(hit: PickHit): string {
@@ -890,7 +917,7 @@ export class Globe {
       this.steerCamera(selected.pos);
     }
 
-    this.updateConstellation(nowMs);
+    this.updateLayers(nowMs);
     this.updateTrajectory(nowMs);
     this.horizonTest([...this.trajIcons, this.observerIcon]);
 
