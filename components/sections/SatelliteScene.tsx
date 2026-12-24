@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Clock3, Radar, Rocket, Satellite } from 'lucide-react';
+import Link from 'next/link';
+import { ChevronLeft, Clock3, Radar, Rocket, Satellite } from 'lucide-react';
 import { useServerTime } from '../../app/lib/hooks/useServerTime';
 import type { Trajectory } from '../../app/lib/launch/trajectory';
 import { makeOrbiter, type Orbiter } from '../../app/lib/satellites/orbit';
@@ -50,8 +51,11 @@ export default function SatelliteScene({
     [satellites, custom]
   );
 
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [follow, setFollow] = useState(false);
+  // Tracked launch: start on the first payload it put in orbit, following it.
+  const [selectedId, setSelectedId] = useState<string | null>(() =>
+    trajectory?.mode === 'tracked' ? satellites.find((s) => s.category === 'launch')?.id ?? null : null
+  );
+  const [follow, setFollow] = useState(() => selectedId !== null);
   const [category, setCategory] = useState<SatCategory | 'all'>('all');
   const [search, setSearch] = useState('');
   const [hover, setHover] = useState<{ name: string; x: number; y: number } | null>(null);
@@ -321,7 +325,13 @@ export default function SatelliteScene({
 
       {trajectory && (
         <TrackerWindow title="Launch" open={activeWin === 'launch'} onClose={closeWin} isDesktop={isDesktop}>
-          <TrajectoryDetails trajectory={trajectory} metRef={metRef} />
+          <TrajectoryDetails
+            trajectory={trajectory}
+            metRef={metRef}
+            objects={orbiters.filter((o) => o.sat.category === 'launch')}
+            selectedId={selectedId}
+            onSelect={select}
+          />
         </TrackerWindow>
       )}
 
@@ -368,38 +378,117 @@ function useIsDesktop() {
 /* Launch trajectory                                                   */
 /* ------------------------------------------------------------------ */
 
-function TrajectoryDetails({ trajectory, metRef }: { trajectory: Trajectory; metRef: React.RefObject<HTMLSpanElement | null> }) {
+const OBJECTS_SHOWN = 8;
+
+function TrajectoryDetails({
+  trajectory,
+  metRef,
+  objects,
+  selectedId,
+  onSelect,
+}: {
+  trajectory: Trajectory;
+  metRef: React.RefObject<HTMLSpanElement | null>;
+  /** The launch's catalogued objects (real orbital data), payloads first. */
+  objects: Orbiter[];
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+}) {
+  const tracked = trajectory.mode === 'tracked' && objects.length > 0;
   return (
     <div className="px-4 py-3">
-      <div className="font-mono text-[10px] uppercase tracking-[0.25em] text-[#FF6B35]">Launch trajectory · approximate</div>
+      <div className="font-mono text-[10px] uppercase tracking-[0.25em] text-[#FF6B35]">
+        {tracked ? 'Launch · tracked in orbit' : 'Launch trajectory · approximate'}
+      </div>
       <div className="mt-1 text-sm font-semibold leading-snug text-white">{trajectory.name}</div>
       <div className="mt-2 font-mono text-xl font-semibold tabular-nums text-white">
         <span ref={metRef}>T+00:00:00</span>
       </div>
-      <TrajectoryLegend trajectory={trajectory} />
+      {tracked && <LaunchObjectList objects={objects} selectedId={selectedId} onSelect={onSelect} />}
+      <TrajectoryLegend trajectory={trajectory} objects={tracked ? objects : []} />
     </div>
   );
 }
 
-function TrajectoryLegend({ trajectory }: { trajectory: Trajectory }) {
+function LaunchObjectList({ objects, selectedId, onSelect }: { objects: Orbiter[]; selectedId: string | null; onSelect: (id: string) => void }) {
+  const shown = objects.slice(0, OBJECTS_SHOWN);
+  return (
+    <div className="mt-3">
+      <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-zinc-500">In orbit · {objects.length}</div>
+      <ul className="mt-1.5 space-y-0.5">
+        {shown.map((o) => (
+          <li key={o.sat.id}>
+            <button
+              type="button"
+              onClick={() => onSelect(o.sat.id)}
+              className={`flex w-full items-baseline justify-between gap-3 px-2 py-1 text-left transition-colors hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-[#18BBF7] ${
+                o.sat.id === selectedId ? 'bg-[#FF6B35]/15 text-[#FF6B35]' : 'text-white'
+              }`}
+            >
+              <span className="min-w-0 truncate text-[12px] font-semibold">{o.sat.name}</span>
+              <span className="shrink-0 font-mono text-[10px] tabular-nums text-zinc-400">
+                {Math.round(o.perigeeKm)}×{Math.round(o.apogeeKm)} km · {o.inclinationDeg.toFixed(1)}°
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {objects.length > shown.length && (
+        <p className="mt-1 px-2 font-mono text-[10px] text-zinc-500">
+          +{objects.length - shown.length} more under Satellites → This launch
+        </p>
+      )}
+    </div>
+  );
+}
+
+function TrajectoryLegend({ trajectory, objects }: { trajectory: Trajectory; objects: Orbiter[] }) {
+  const tracked = objects.length > 0;
+  const live = !tracked && trajectory.mode === 'modelled';
+  // Oldest element set among the objects: how current the shown orbits are.
+  const epoch = tracked ? new Date(Math.min(...objects.map((o) => o.epoch.getTime()))) : null;
+  const modelBasis = `${trajectory.model.basis}; ${trajectory.model.inclinationDeg}° inclination, ~${trajectory.model.altitudeKm} km`;
   return (
     <>
       <ul className="mt-3 space-y-1 font-mono text-[11px] text-zinc-300">
-        <li className="flex items-center gap-2"><span className="inline-block h-0.5 w-5 bg-[#FF6B35]" /> Flown ground track</li>
-        <li className="flex items-center gap-2"><span className="inline-block h-0 w-5 border-t border-dashed border-zinc-400" /> Predicted, next ~2 h</li>
+        <li className="flex items-center gap-2">
+          <span className="inline-block h-0.5 w-5 bg-[#FF6B35]" />{' '}
+          {tracked ? 'Ascent (modelled)' : live ? 'Flown ground track' : 'Ascent and first orbit (modelled)'}
+        </li>
+        {live && (
+          <li className="flex items-center gap-2"><span className="inline-block h-0 w-5 border-t border-dashed border-zinc-400" /> Predicted, next ~2 h</li>
+        )}
         {trajectory.boosters.map((b) => (
           <li key={b.who} className="flex items-center gap-2"><span className="inline-block h-0.5 w-5 bg-white" /> {b.who} → {b.landing.label}</li>
         ))}
-        <li className="flex items-center gap-2"><span className="inline-block h-2.5 w-2.5 rounded-full border-2 border-[#FF6B35] bg-black" /> Modelled position now</li>
+        {live && (
+          <li className="flex items-center gap-2"><span className="inline-block h-2.5 w-2.5 rounded-full border-2 border-[#FF6B35] bg-black" /> Modelled position now</li>
+        )}
         <li className="flex items-center gap-2"><span className="inline-block h-2.5 w-2.5 rounded-full border-2 border-white bg-black" /> {trajectory.pad.name}</li>
       </ul>
       <p className="mt-3 text-[11px] leading-relaxed text-zinc-500">
-        Modelled from the pad and target orbit ({trajectory.model.basis}; {trajectory.model.inclinationDeg}° inclination,
-        ~{trajectory.model.altitudeKm} km), not live telemetry.
+        {tracked ? (
+          <>
+            Orbits and positions from CelesTrak tracking data (elements as of{' '}
+            {epoch!.toISOString().slice(0, 16).replace('T', ' ')} UTC). The ascent and booster paths are modelled, not
+            telemetry.
+          </>
+        ) : live ? (
+          <>Modelled from the pad and target orbit ({modelBasis}), not live telemetry.</>
+        ) : (
+          <>
+            No tracking data yet. CelesTrak usually lists new objects within a day or two (never classified ones), so
+            there&apos;s no position to show until then.
+          </>
+        )}
       </p>
-      <a href={`/launches/${trajectory.slug}`} className="mt-3 inline-block font-mono text-[11px] uppercase tracking-[0.15em] text-[#18BBF7] hover:text-white">
-        ← Back to mission
-      </a>
+      <Link
+        href={`/launches/${trajectory.slug}`}
+        className="group mt-4 inline-flex items-center gap-1.5 border border-white/20 px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-widest text-zinc-300 transition-colors hover:border-white/50 hover:bg-white hover:text-black focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#18BBF7]"
+      >
+        <ChevronLeft className="h-3.5 w-3.5 transition-transform group-hover:-translate-x-0.5 motion-reduce:transition-none" />
+        Back to mission
+      </Link>
     </>
   );
 }

@@ -382,7 +382,7 @@ export class Globe {
       if (this.sats.has(orbiter.sat.id)) return;
       const colour = SAT_COLOURS[i % SAT_COLOURS.length];
       const mesh = buildSatMesh(colour);
-      if (this.opts.trajectory) mesh.scale.setScalar(0.35);
+      mesh.scale.setScalar(this.baseScale(orbiter));
       this.scene.add(mesh);
       this.sats.set(orbiter.sat.id, {
         orbiter, mesh, colour, orbit: null, orbitBuiltAt: 0, visible: true, pos: new THREE.Vector3(), hasPos: false,
@@ -401,7 +401,11 @@ export class Globe {
     this.selectedId = id;
     this.clearGroundTrack();
     if (this.controls) this.controls.autoRotate = !id && !this.opts.trajectory;
-    if (id) this.fly = { from: this.camera.position.clone(), start: performance.now() };
+    if (id) {
+      this.fly = { from: this.camera.position.clone(), start: performance.now() };
+      this.introStart = -Infinity; // the fly replaces the intro; running both makes the camera jump
+    }
+
     this.applyStyles();
   }
 
@@ -544,16 +548,26 @@ export class Globe {
       mat.color.setHex(colour);
       mat.emissive.setHex(colour);
       mat.emissiveIntensity = selected ? 0.8 : hovered ? 0.6 : 0.35;
-      const base = this.opts.trajectory ? 0.35 : 1;
-      viz.mesh.scale.setScalar(base * (selected ? 1.8 : hovered ? 1.3 : 1));
+      viz.mesh.scale.setScalar(this.baseScale(viz.orbiter) * (selected ? 1.8 : hovered ? 1.3 : 1));
       viz.mesh.visible = viz.visible && viz.hasPos;
       if (viz.orbit) {
         const lm = viz.orbit.material as THREE.LineBasicMaterial;
         lm.color.setHex(selected ? ORANGE : viz.colour);
         lm.opacity = selected ? 0.95 : hovered ? 0.55 : this.selectedId ? 0.08 : 0.2;
-        viz.orbit.visible = viz.visible;
+        // No ring before the object exists (a launch replayed from T-0).
+        viz.orbit.visible = viz.visible && viz.hasPos;
       }
     }
+  }
+
+  /**
+   * Trajectory mode shrinks the background satellites. The launch's own
+   * objects stay larger, but not full size: fresh off a rideshare or Starlink
+   * deploy they fly in a tight train and would pile up in front of the camera.
+   */
+  private baseScale(orbiter: Orbiter) {
+    if (!this.opts.trajectory) return 1;
+    return orbiter.sat.category === 'launch' ? 0.5 : 0.35;
   }
 
   private disposeSat(viz: SatViz) {
@@ -673,6 +687,11 @@ export class Globe {
     const start = Math.max(k, 0);
     this.futureGeo.setDrawRange(start, this.groundPts.length - start);
     if (here) geoToScene({ ...here, altKm: 40 }, this.rocket.position);
+    // Past the end of the modelled path there's no position to show: in
+    // 'tracked' mode the real objects have taken over, otherwise it's unknown.
+    const last = this.flightPath[this.flightPath.length - 1];
+    this.rocket.userData.hidden = !!last && met > last.t;
+
 
     const text = formatMet(met);
     for (const el of this.opts.metElements?.() ?? []) if (el) el.textContent = text;
@@ -719,7 +738,7 @@ export class Globe {
     for (const icon of icons) {
       if (!icon) continue;
       icon.getWorldPosition(this.tmp);
-      icon.visible = this.tmp.normalize().dot(this.camera.position) / camDist > horizon;
+      icon.visible = !icon.userData.hidden && this.tmp.normalize().dot(this.camera.position) / camDist > horizon;
     }
   }
 
