@@ -45,14 +45,20 @@ export default function LaunchList({ initialLaunches }: LaunchListProps) {
 
   // Scroll-triggered fade-in for the launch cards. Re-runs when the
   // upcoming/completed toggle flips since the entire card set is swapped out.
+  // On first load the cards already on screen stay put — hiding them after
+  // hydration made them blink out and back. After a toggle, all of them fade in.
+  const shownFor = useRef(showCompleted);
   useEffect(() => {
     if (!gridRef.current) return;
     gsap.registerPlugin(ScrollTrigger);
+    const toggled = shownFor.current !== showCompleted;
+    shownFor.current = showCompleted;
 
     const ctx = gsap.context(() => {
       const cards = gsap.utils.toArray<HTMLElement>('[data-launch-card]');
       if (cards.length === 0) return;
-      gsap.set(cards, { opacity: 0, y: 40 });
+      const hide = toggled ? cards : cards.filter((c) => c.getBoundingClientRect().top > window.innerHeight * 0.88);
+      if (hide.length > 0) gsap.set(hide, { opacity: 0, y: 40 });
 
       ScrollTrigger.batch('[data-launch-card]', {
         start: 'top 88%',

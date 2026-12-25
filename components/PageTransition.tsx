@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useTransition } from 'react';
+import { useEffect, useRef, useState, useTransition } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import gsap from 'gsap';
 
@@ -21,6 +21,14 @@ const LOADER_FADE = 0.12;
 // hydrate and the route to commit before we lift the overlay.
 const INITIAL_REVEAL_DELAY_MS = 150;
 
+// Routes whose first paint stays covered until hydration. Only the landing
+// page: its hero is a GSAP timeline that sets its own start state on mount, so
+// showing the server HTML first would flash the finished hero, then blank it.
+// Every other page renders its server HTML straight away — covering them made
+// visitors wait for the JS bundle before seeing anything. (Launch pages run
+// their hero entrance in CSS for the same reason.)
+const COVER_ON_LOAD = new Set(['/']);
+
 export default function PageTransition() {
   const router = useRouter();
   const pathname = usePathname();
@@ -30,13 +38,25 @@ export default function PageTransition() {
   const loaderRef = useRef<HTMLDivElement>(null);
   const phaseRef = useRef<'idle' | 'covered' | 'exiting'>('idle');
   const targetPathRef = useRef<string | null>(null);
+  // Decided once, from the first route rendered (server and client agree).
+  const [coveredOnLoad] = useState(() => COVER_ON_LOAD.has(pathname));
 
-  // Initial mount: overlay starts opaque (so there's no flash of unstyled
-  // content while React hydrates), then quickly fades off.
+  // Initial mount on a covered route: the overlay starts opaque, then fades
+  // off once React has hydrated.
   useEffect(() => {
     const overlay = overlayRef.current;
     const loader = loaderRef.current;
-    if (!overlay || !loader) return;
+    if (!coveredOnLoad || !overlay || !loader) return;
+    // Take over from the CSS fallback reveal below — unless it already ran
+    // (slow JS), in which case just stay uncovered.
+    const alreadyRevealed = getComputedStyle(overlay).visibility === 'hidden';
+    overlay.style.animation = 'none';
+    if (alreadyRevealed) {
+      overlay.style.opacity = '0';
+      overlay.style.pointerEvents = 'none';
+      loader.style.opacity = '0';
+      return;
+    }
 
     const id = window.setTimeout(() => {
       gsap.to(loader, { opacity: 0, duration: LOADER_FADE, ease: 'power2.in' });
@@ -51,7 +71,7 @@ export default function PageTransition() {
     }, INITIAL_REVEAL_DELAY_MS);
 
     return () => window.clearTimeout(id);
-  }, []);
+  }, [coveredOnLoad]);
 
   // Intercept internal anchor clicks
   useEffect(() => {
@@ -134,12 +154,17 @@ export default function PageTransition() {
       ref={overlayRef}
       aria-hidden
       className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-2xl"
-      style={{ opacity: 1, pointerEvents: 'auto' }}
+      style={
+        coveredOnLoad
+          ? // If the JS is slow or fails, CSS lifts the cover anyway after 4 s.
+            { opacity: 1, pointerEvents: 'auto', animation: 'pt-reveal 0.16s ease-out 4s forwards' }
+          : { opacity: 0, pointerEvents: 'none' }
+      }
     >
       <div
         ref={loaderRef}
         className="absolute inset-0 flex items-center justify-center"
-        style={{ opacity: 1 }}
+        style={{ opacity: coveredOnLoad ? 1 : 0 }}
       >
         <div className="flex flex-col items-center gap-5">
           <div className="flex items-center gap-3">
@@ -171,6 +196,9 @@ export default function PageTransition() {
       </div>
 
       <style>{`
+        @keyframes pt-reveal {
+          to { opacity: 0; visibility: hidden; }
+        }
         @keyframes pt-scan {
           0%   { transform: translateX(-100%); }
           100% { transform: translateX(200%); }

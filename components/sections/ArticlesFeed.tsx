@@ -151,7 +151,10 @@ export default function ArticlesFeed({ articles }: { articles: Article[] }) {
     const ctx = gsap.context(() => {
       const cards = gsap.utils.toArray<HTMLElement>('[data-article-card]');
       if (cards.length === 0) return;
-      gsap.set(cards, { opacity: 0, y: 60 });
+      // Cards already on screen at hydration stay visible (hiding them now
+      // would make them blink out and back); the rest fade in on scroll.
+      const below = cards.filter((c) => c.getBoundingClientRect().top > window.innerHeight * 0.85);
+      if (below.length > 0) gsap.set(below, { opacity: 0, y: 60 });
 
       ScrollTrigger.batch('[data-article-card]', {
         start: 'top 85%',
