@@ -1,4 +1,7 @@
 // components/LaunchCard.tsx
+'use client';
+
+import { useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { Video, MapPin, Rocket } from 'lucide-react';
@@ -38,6 +41,7 @@ interface LaunchCardProps {
 }
 
 const LaunchCard = ({ launch, streamCount = 0 }: LaunchCardProps) => {
+  const [imageFailed, setImageFailed] = useState(false);
   const launchDate = new Date(launch.date);
   // Already happened → this is the card shown under "Recent Launches".
   const isRecent = launchDate.getTime() < new Date().getTime();
@@ -74,12 +78,17 @@ const LaunchCard = ({ launch, streamCount = 0 }: LaunchCardProps) => {
         {/* Image as full card background */}
         {launch.image?.image_url ? (
           <Image
-            src={launch.image.image_url}
+            src={imageFailed ? launch.image.thumbnail_url || launch.image.image_url : launch.image.image_url}
             alt={launch.name}
             fill
             className="object-cover brightness-90"
             sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
-            unoptimized
+            // Optimised: Space Devs originals run up to 6000 px / 5 MB; Next
+            // serves a card-sized WebP (~4–12 KB) instead. If the optimiser
+            // can't fetch the original in time (its 7 s limit — huge files on
+            // a slow link), fall back to Space Devs' own 256 px thumbnail.
+            unoptimized={imageFailed}
+            onError={() => setImageFailed(true)}
           />
         ) : (
           <div className="absolute inset-0 bg-zinc-950 flex items-center justify-center">

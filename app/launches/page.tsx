@@ -39,7 +39,12 @@ async function getLaunches(): Promise<Launch[]> {
     })
       .sort({ date: 1 }) // Sort ascending - client will handle filtering
       .limit(100) // Increased limit to get more completed launches
-      .select('-_id') // Exclude MongoDB _id
+      // Only what the cards read. Whole docs were ~0.7 MB of JSON (pad and
+      // mission objects alone ~480 KB), all serialized into the page for the
+      // client component — the page HTML was over 1 MB.
+      .select(
+        'id slug name date status.name status.abbrev image.image_url image.thumbnail_url launch_service_provider.name pad.name pad.location.name -_id'
+      )
       .lean();
 
     return JSON.parse(JSON.stringify(launches)); // Ensure clean serialization
