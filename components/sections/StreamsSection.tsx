@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Youtube, MonitorPlay } from 'lucide-react';
 
 // Broadcasts for the launch story's "Watch It Live" chapter.
@@ -71,8 +71,23 @@ export default function StreamsSection({ launchSlug, known = [] }: { launchSlug:
   const [matched, setMatched] = useState<MatchedStream[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [near, setNear] = useState(false);
+
+  // This chapter sits near the bottom of a long page. Ask for streams only
+  // once it's within a screen or so of the viewport, not on every page view.
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el || near) return;
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) setNear(true);
+    }, { rootMargin: '800px 0px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [near]);
 
   useEffect(() => {
+    if (!near) return;
     async function fetchStreams() {
       try {
         const res = await fetch(`/api/launches/${launchSlug}/streams`);
@@ -87,7 +102,7 @@ export default function StreamsSection({ launchSlug, known = [] }: { launchSlug:
       }
     }
     fetchStreams();
-  }, [launchSlug]);
+  }, [launchSlug, near]);
 
   const knownStreams = known.map(fromKnown);
   const seen = new Set(knownStreams.map((s) => youTubeId(s.url) ?? s.url));
@@ -107,7 +122,7 @@ export default function StreamsSection({ launchSlug, known = [] }: { launchSlug:
 
   if (loading && streams.length === 0) {
     return (
-      <div className="flex items-center gap-3 border-y border-white/10 py-6 animate-pulse motion-reduce:animate-none">
+      <div ref={rootRef} className="flex items-center gap-3 border-y border-white/10 py-6 animate-pulse motion-reduce:animate-none">
         <MonitorPlay className="w-4 h-4 text-zinc-500" aria-hidden="true" />
         <span className="text-[11px] font-mono text-zinc-500 uppercase tracking-[0.12em]">Searching for broadcasts…</span>
       </div>
@@ -116,7 +131,7 @@ export default function StreamsSection({ launchSlug, known = [] }: { launchSlug:
 
   if (streams.length === 0) {
     return (
-      <div className="flex items-start gap-3 border-y border-white/10 py-6">
+      <div ref={rootRef} className="flex items-start gap-3 border-y border-white/10 py-6">
         <Youtube className="mt-0.5 w-4 h-4 shrink-0 text-zinc-500" strokeWidth={1.5} aria-hidden="true" />
         <div className="space-y-1">
           <p className="text-[11px] font-mono text-zinc-400 uppercase tracking-[0.12em]">
@@ -131,7 +146,7 @@ export default function StreamsSection({ launchSlug, known = [] }: { launchSlug:
   }
 
   return (
-    <div>
+    <div ref={rootRef}>
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-x-5 gap-y-8">
         {streams.map((stream) => {
           const Icon = stream.isYouTube ? Youtube : MonitorPlay;

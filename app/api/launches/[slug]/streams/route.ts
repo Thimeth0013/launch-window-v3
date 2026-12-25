@@ -31,10 +31,13 @@ export async function GET(
       force
     );
     
+    // The server-side cache is 30 min near launch and 12 h otherwise, so a
+    // CDN copy of a few minutes changes nothing — except that repeat visits
+    // and bursts of visitors no longer each reach Mongo. `force` stays uncached.
     return NextResponse.json(streams, {
       headers: {
-        'Cache-Control': 'no-store, max-age=0'
-      }
+        'Cache-Control': force ? 'no-store, max-age=0' : 'public, max-age=60, s-maxage=300, stale-while-revalidate=600',
+      },
     });
   } catch (error: any) {
     console.error('Failed to get streams:', error);

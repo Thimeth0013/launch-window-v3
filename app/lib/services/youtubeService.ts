@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { after } from 'next/server';
 import StreamSync from '../db/models/StreamSync';
 
 const YOUTUBE_API_BASE = 'https://www.googleapis.com/youtube/v3';
@@ -411,49 +412,71 @@ export const getOrSyncStreams = async (launch: any, force = false) => {
         return syncRecord.streams;
       }
 
-      console.log(`⏱️  [YT_CACHE] STALE — "${launch.name}" | Age: ${ageMin}min > TTL: ${ttlMin}min. Refreshing...`);
+      // Stale but present: answer with it now and refresh after the response.
+      // A full run is ~22 YouTube searches; the visitor shouldn't wait on it.
+      console.log(`⏱️  [YT_CACHE] STALE — "${launch.name}" | Age: ${ageMin}min > TTL: ${ttlMin}min. Refreshing in background...`);
+      const refresh = () =>
+        startStreamSync(launch, targetId, syncRecord).then(
+          () => undefined,
+          (error) => console.error('❌ [YT_CACHE] BACKGROUND_SYNC_ERROR:', error)
+        );
+      try {
+        after(refresh);
+      } catch {
+        void refresh(); // outside a request scope
+      }
+      return syncRecord.streams;
     } else if (force) {
       console.log(`🔄 [YT_CACHE] FORCE REFRESH — "${launch.name}"`);
     } else {
       console.log(`🆕 [YT_CACHE] MISS — No cache for "${launch.name}". Fetching...`);
     }
 
-    const running = inFlightSyncs.get(targetId);
-    if (running) return await running;
-
-    const previous: any[] = (syncRecord?.streams ?? []).map((s: any) => (typeof s.toObject === 'function' ? s.toObject() : s));
-    const job = (async () => {
-      const { streams: freshStreams, failedChannels } = await matchStreamsToSingleLaunch(launch);
-      let next = freshStreams.map(s => ({ ...s, launchId: targetId }));
-
-      // If any channel search failed we can't tell "gone" from "couldn't check",
-      // so keep previously found streams the fresh run didn't return. With every
-      // search failing this keeps the cache exactly as it was.
-      if (failedChannels > 0 && previous.length) {
-        const freshIds = new Set(next.map(s => s.streamId));
-        const kept = previous.filter(p => !freshIds.has(p.streamId));
-        console.warn(`⚠️  [YT_CACHE] ${failedChannels} channel search(es) failed for "${launch.name}" — keeping ${kept.length} previously found stream(s).`);
-        next = [...next, ...kept];
-      }
-
-      const saved = await StreamSync.findOneAndUpdate(
-        { launchId: targetId },
-        { streams: next, lastUpdated: new Date() },
-        { upsert: true, new: true }
-      );
-      return saved?.streams || next;
-    })();
-
-    inFlightSyncs.set(targetId, job);
-    try {
-      return await job;
-    } finally {
-      inFlightSyncs.delete(targetId);
-    }
+    return await startStreamSync(launch, targetId, syncRecord);
   } catch (error) {
     console.error("❌ [YT_CACHE] STREAM_SYNC_ERROR:", error);
     const fallbackSync = await StreamSync.findOne({ launchId: targetId });
     return fallbackSync?.streams || [];
   }
 };
+
+/** Run (or join) the YouTube search for one launch and store the result. */
+function startStreamSync(
+  launch: Parameters<typeof matchStreamsToSingleLaunch>[0],
+  targetId: string,
+  syncRecord: { streams?: unknown[] } | null
+) {
+  const running = inFlightSyncs.get(targetId);
+  if (running) return running;
+
+  const previous: any[] = (syncRecord?.streams ?? []).map((s: any) => (typeof s.toObject === 'function' ? s.toObject() : s));
+  const job = (async () => {
+    const { streams: freshStreams, failedChannels } = await matchStreamsToSingleLaunch(launch);
+    let next = freshStreams.map(s => ({ ...s, launchId: targetId }));
+
+    // If any channel search failed we can't tell "gone" from "couldn't check",
+    // so keep previously found streams the fresh run didn't return. With every
+    // search failing this keeps the cache exactly as it was.
+    if (failedChannels > 0 && previous.length) {
+      const freshIds = new Set(next.map(s => s.streamId));
+      const kept = previous.filter(p => !freshIds.has(p.streamId));
+      console.warn(`⚠️  [YT_CACHE] ${failedChannels} channel search(es) failed for "${launch.name}" — keeping ${kept.length} previously found stream(s).`);
+      next = [...next, ...kept];
+    }
+
+    const saved = await StreamSync.findOneAndUpdate(
+      { launchId: targetId },
+      { streams: next, lastUpdated: new Date() },
+      { upsert: true, new: true }
+    );
+    return saved?.streams || next;
+  })();
+
+  inFlightSyncs.set(targetId, job);
+  const clear = () => {
+    inFlightSyncs.delete(targetId);
+  };
+  job.then(clear, clear);
+  return job;
+}
 
