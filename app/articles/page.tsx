@@ -39,7 +39,8 @@ export default async function ArticlesPage() {
         />
       </div>
       <AppHeader />
-      <div className="relative z-10 max-w-7xl mx-auto px-6 md:px-12 py-12 md:py-16">
+      {/* Same container as /launches: header-aligned edges, same top spacing. */}
+      <div className="relative z-10 mx-auto max-w-[1600px] px-4 pb-12 pt-20 md:px-8 md:pt-24">
         <ArticlesFeed articles={articles} />
       </div>
     </div>
