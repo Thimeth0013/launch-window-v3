@@ -10,7 +10,8 @@ import { isLaunchLive } from '@/app/lib/launch/trajectory';
 import { getLaunchObjects } from '@/app/lib/services/launchObjectsService';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { Suspense } from 'react';
+import { Suspense, cache } from 'react';
+import type { Metadata } from 'next';
 
 // 2. Set route revalidation (replaces the fetch revalidate option)
 export const revalidate = 270;
@@ -30,11 +31,24 @@ export async function generateStaticParams() {
   }));
 }
 
-async function getLaunch(slug: string) {
+// One lookup per request, shared by generateMetadata and the page.
+const loadLaunch = cache(async (slug: string) => {
   await ensureFreshLaunches();
   const launch = await getOrFetchLaunchDetailedBySlug(slug);
+  return launch ? JSON.parse(JSON.stringify(launch)) : null;
+});
+
+export async function generateMetadata({ params }: LaunchDetailPageProps): Promise<Metadata> {
+  const { slug } = await params;
+  const launch = await loadLaunch(slug);
+  // Unknown slugs render app/not-found.tsx; give the tab the matching title.
+  return { title: launch ? `${launch.name} · Launch Window` : 'Page not found · Launch Window' };
+}
+
+async function getLaunch(slug: string) {
+  const launch = await loadLaunch(slug);
   if (!launch) notFound();
-  return JSON.parse(JSON.stringify(launch));
+  return launch;
 }
 
 export default async function LaunchDetailPage({ params }: LaunchDetailPageProps) {
