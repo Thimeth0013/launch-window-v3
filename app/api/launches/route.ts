@@ -3,48 +3,22 @@ import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '../../lib/db/mongodb';
 import Launch from '../../lib/db/models/Launch';
 import LaunchSync from '../../lib/db/models/LaunchSync';
-import { fetchUpcomingLaunches } from '../../lib/services/launchService';
+import { ensureFreshLaunches } from '../../lib/services/launchService';
 
 // Revalidate cache every hour
 export const revalidate = 3600;
 
-let isSyncing = false;
-
 // GET /api/launches
 export async function GET(request: NextRequest) {
-  const ONE_HOUR = 60 * 60 * 1000;
   const now = new Date();
 
   try {
     await connectDB();
 
-    // 1. Check Global Sync status
-    let globalSync = await LaunchSync.findOne({ syncId: 'GLOBAL_LAUNCH_SYNC' });
-
-    // 2. If it's the first time OR 1 hour has passed, sync with external API
-    if (!globalSync || (now.getTime() - new Date(globalSync.lastUpdated).getTime()) > ONE_HOUR) {
-      console.log("⏱️ [LAZY_SYNC] Hour elapsed. Refreshing launch database...");
-      
-      try {
-        // Update the manifest
-        await fetchUpcomingLaunches();
-
-        // Update the timestamp
-        globalSync = await LaunchSync.findOneAndUpdate(
-          { syncId: 'GLOBAL_LAUNCH_SYNC' },
-          { lastUpdated: now },
-          { upsert: true, new: true }
-        );
-        
-        console.log(`✅ [SYNC_COMPLETE] Database updated at ${now.toISOString()}`);
-      } catch (syncError) {
-        console.error('⚠️ [SYNC_ERROR] Failed to sync, serving cached data:', syncError);
-        // Continue to serve cached data even if sync fails
-      }
-    } else {
-      const cacheAge = Math.floor((now.getTime() - new Date(globalSync.lastUpdated).getTime()) / 1000 / 60);
-      console.log(`📦 [CACHE_HIT] Serving cached data (${cacheAge} minutes old)`);
-    }
+    // 1–2. Hourly manifest sync — runs after the response when stale, so
+    // this request never waits on the upstream API (see ensureFreshLaunches).
+    await ensureFreshLaunches();
+    const globalSync = await LaunchSync.findOne({ syncId: 'GLOBAL_LAUNCH_SYNC' }).lean<{ lastUpdated?: Date }>();
 
     // 3. Fetch data from local MongoDB
     const searchParams = request.nextUrl.searchParams;
@@ -86,8 +60,8 @@ export async function GET(request: NextRequest) {
       headers: {
         'Cache-Control': 'public, s-maxage=3600, stale-while-revalidate=7200',
         'X-Launch-Count': launches.length.toString(),
-        'X-Cache-Age': globalSync 
-          ? Math.floor((now.getTime() - new Date(globalSync.lastUpdated).getTime()) / 1000 / 60).toString() 
+        'X-Cache-Age': globalSync?.lastUpdated
+          ? Math.floor((now.getTime() - new Date(globalSync.lastUpdated).getTime()) / 1000 / 60).toString()
           : '0'
       }
     });

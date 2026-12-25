@@ -21,27 +21,15 @@ async function getLaunches(): Promise<Launch[]> {
   try {
     const connectDB = (await import('../lib/db/mongodb')).default;
     const LaunchModel = (await import('../lib/db/models/Launch')).default;
-    const LaunchSync = (await import('../lib/db/models/LaunchSync')).default;
-    const { fetchUpcomingLaunches } = await import('../lib/services/launchService');
+    const { ensureFreshLaunches } = await import('../lib/services/launchService');
 
     await connectDB();
-    const ONE_HOUR = 60 * 60 * 1000;
-    const GRACE_PERIOD = 6 * 60 * 60 * 1000;
     const LOOKBACK_PERIOD = 30 * 24 * 60 * 60 * 1000; // 30 days
     const now = new Date();
 
-    let globalSync = await LaunchSync.findOne({ syncId: 'GLOBAL_LAUNCH_SYNC' });
-
-    if (!globalSync || (now.getTime() - new Date(globalSync.lastUpdated).getTime()) > ONE_HOUR) {
-      try {
-        await fetchUpcomingLaunches();
-        await LaunchSync.findOneAndUpdate(
-          { syncId: 'GLOBAL_LAUNCH_SYNC' },
-          { lastUpdated: now },
-          { upsert: true }
-        );
-      } catch (e) { console.error('Sync failed', e); }
-    }
+    // Never waits on the upstream API when there's data: a stale manifest is
+    // served as is and refreshed after the response.
+    await ensureFreshLaunches();
 
     // Fetch both upcoming and recent past launches
     const lookbackThreshold = new Date(now.getTime() - LOOKBACK_PERIOD);

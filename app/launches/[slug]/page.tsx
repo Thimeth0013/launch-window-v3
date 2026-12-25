@@ -40,15 +40,18 @@ export default async function LaunchDetailPage({ params }: LaunchDetailPageProps
   // 5. Await the params before extracting the slug
   const { slug } = await params;
   const launch = await getLaunch(slug);
-  // Related news is keyed by the Space Devs launch id (not the slug). A failure
-  // here only costs the "In the News" chapter, never the page.
-  const news = JSON.parse(JSON.stringify(await getArticlesForLaunch(launch.id).catch(() => [])));
-
-  // Globe link: while live (modelled trajectory), or once CelesTrak has
-  // catalogued what the launch put in orbit (real objects). A flown launch
-  // with nothing catalogued gets no link — the tracker would only have a guess.
+  // Independent lookups, so in parallel. Related news is keyed by the Space
+  // Devs launch id (not the slug); a failure only costs the "In the News"
+  // chapter. Globe link: while live (modelled trajectory), or once CelesTrak
+  // has catalogued what the launch put in orbit — a flown launch with nothing
+  // catalogued gets no link, the tracker would only have a guess.
   const live = isLaunchLive(launch);
-  const inOrbit = !live && (await getLaunchObjects(launch).catch(() => [])).length > 0;
+  const [articles, objects] = await Promise.all([
+    getArticlesForLaunch(launch.id).catch(() => []),
+    live ? Promise.resolve([]) : getLaunchObjects(launch).catch(() => []),
+  ]);
+  const news = JSON.parse(JSON.stringify(articles));
+  const inOrbit = objects.length > 0;
 
   const launcher = launch.rocket?.launcher_stage?.[0] || null;
   const updates = launch.updates || [];

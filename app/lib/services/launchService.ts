@@ -1,5 +1,6 @@
 // lib/services/launchService.ts
 import axios from 'axios';
+import { after } from 'next/server';
 import connectDB from '../db/mongodb';
 import Launch from '../db/models/Launch';
 import LaunchDetailed from '../db/models/LaunchDetailed';
@@ -43,7 +44,32 @@ interface ApiLaunchList {
   [k: string]: any;
 }
 
-const fetchWithRetry = async (url: string, config: any, maxRetries = 3) => {
+// Visitors never wait on the upstream API when we have something to show:
+// stale data is served at once and refreshed after the response (see
+// runInBackground). Only an empty database blocks — and then briefly.
+const UPSTREAM_TIMEOUT_MS = 15_000; // background refreshes
+const BLOCKING_TIMEOUT_MS = 8_000; // a visitor is waiting (nothing cached at all)
+// After a failed sync, don't try again for this long. Without it, an upstream
+// outage made every single visit re-run (and wait out) the failing sync.
+const SYNC_FAILURE_COOLDOWN_MS = 10 * 60 * 1000;
+const SYNC_ATTEMPT_ID = 'GLOBAL_LAUNCH_SYNC_ATTEMPT'; // LaunchSync doc: last attempt, successful or not
+
+/**
+ * Run `task` after the response has been sent (Next's `after()`), so a slow
+ * or failing upstream never delays the page. Outside a request (scripts, the
+ * cron route's own awaits) `after` throws — then just start it unawaited.
+ */
+function runInBackground(label: string, task: () => Promise<unknown>) {
+  const run = () =>
+    task().catch((err: unknown) => console.warn(`⚠️  [BACKGROUND] ${label} failed: ${err instanceof Error ? err.message : 'unknown'}`));
+  try {
+    after(run);
+  } catch {
+    void run();
+  }
+}
+
+const fetchWithRetry = async (url: string, config: any, maxRetries = 2) => {
   let lastError: any;
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     try {
@@ -93,49 +119,59 @@ export const fetchUpcomingLaunches = async () => {
 
     const response = await fetchWithRetry(
       `${LAUNCH_LIBRARY_API}/launches/upcoming/`,
-      { params: { limit: MANIFEST_LIMIT, mode: 'normal' }, timeout: 30000 }
+      { params: { limit: MANIFEST_LIMIT, mode: 'normal' }, timeout: UPSTREAM_TIMEOUT_MS }
     );
 
     const apiLaunches: ApiLaunchList[] = response.data.results || [];
     console.log(`📡 [SYNC_LIST] Processing ${apiLaunches.length} launches`);
+    if (!apiLaunches.length) return apiLaunches;
 
-    for (const apiLaunch of apiLaunches) {
-      try {
-        const existing = await Launch.findOne({ id: apiLaunch.id });
+    // Two round trips instead of ~60: Mongo is remote (~80 ms each), and the
+    // old per-launch findOne + findOneAndUpdate loop cost ~5 s on its own.
+    const existing = await Launch.find({ id: { $in: apiLaunches.map((l) => l.id) } })
+      .select('id date status')
+      .lean<Array<{ id: string; date?: Date; status?: { name?: string } }>>();
+    const existingById = new Map(existing.map((d) => [d.id, d]));
 
-        if (existing && detectSignificantChanges(existing, apiLaunch)) {
-          console.log(
-            `🗑️  [CLEANUP] "${apiLaunch.name}" delayed/changed — wiping streams + detailed cache.`
-          );
-          await StreamSync.deleteOne({ launchId: apiLaunch.id });
-          // Invalidate the detailed cache so the user gets a fresh fetch
-          // next time they open this launch.
-          await LaunchDetailed.deleteOne({ id: apiLaunch.id });
-        }
+    const changed = apiLaunches.filter((l) => {
+      const old = existingById.get(l.id);
+      return old && detectSignificantChanges(old, l);
+    });
+    if (changed.length) {
+      // Delayed/regressed launches: stale livestream cards and detailed
+      // payloads must go, so the next visit fetches fresh ones.
+      changed.forEach((l) => console.log(`🗑️  [CLEANUP] "${l.name}" delayed/changed — wiping streams + detailed cache.`));
+      const ids = changed.map((l) => l.id);
+      await Promise.all([StreamSync.deleteMany({ launchId: { $in: ids } }), LaunchDetailed.deleteMany({ id: { $in: ids } })]);
+    }
 
-        await Launch.findOneAndUpdate(
-          { id: apiLaunch.id },
-          {
-            // Normal mode brings provider/pad/mission/rocket-config along with
-            // the list essentials, which the launches list cards display. We
-            // spread the whole payload and just normalise the date fields.
-            // We do NOT $unset legacy detailed fields on existing docs —
-            // they're harmless and the source of truth for detail data
-            // lives in LaunchDetailed anyway.
-            ...apiLaunch,
-            date: apiLaunch.net ? new Date(apiLaunch.net) : null,
-            net: apiLaunch.net ? new Date(apiLaunch.net) : null,
-            last_updated: apiLaunch.last_updated ? new Date(apiLaunch.last_updated) : null,
-            window_end: apiLaunch.window_end ? new Date(apiLaunch.window_end) : null,
-            window_start: apiLaunch.window_start ? new Date(apiLaunch.window_start) : null,
-            // Legacy denormalised field used by some UI components
-            provider: apiLaunch.launch_service_provider?.name || 'Unknown',
+    // Cast: the spread upstream payload doesn't fit ILaunch's update type.
+    const ops = apiLaunches.map((apiLaunch) => ({
+        updateOne: {
+          filter: { id: apiLaunch.id },
+          update: {
+            $set: {
+              // Normal mode brings provider/pad/mission/rocket-config along
+              // with the list essentials; spread the payload and normalise the
+              // dates (Mongo rejects the upsert otherwise). Legacy detailed
+              // fields on old docs are left alone — LaunchDetailed is the
+              // source of truth for detail data.
+              ...apiLaunch,
+              date: apiLaunch.net ? new Date(apiLaunch.net) : null,
+              net: apiLaunch.net ? new Date(apiLaunch.net) : null,
+              last_updated: apiLaunch.last_updated ? new Date(apiLaunch.last_updated) : null,
+              window_end: apiLaunch.window_end ? new Date(apiLaunch.window_end) : null,
+              window_start: apiLaunch.window_start ? new Date(apiLaunch.window_start) : null,
+              // Legacy denormalised field used by some UI components
+              provider: apiLaunch.launch_service_provider?.name || 'Unknown',
+            },
           },
-          { upsert: true, new: true }
-        );
-      } catch (error: any) {
-        console.error(`❌ [SYNC_LIST] Failed to save ${apiLaunch.id}: ${error.message}`);
-      }
+          upsert: true,
+        },
+      }));
+    const result = await Launch.bulkWrite(ops as unknown as Parameters<typeof Launch.bulkWrite>[0], { ordered: false }); // one bad doc doesn't stop the rest
+    if (result.hasWriteErrors?.()) {
+      console.error(`❌ [SYNC_LIST] ${result.getWriteErrors().length} launches failed to save`);
     }
 
     console.log(`✅ [SYNC_LIST] Done — ${apiLaunches.length} launches updated`);
@@ -146,33 +182,53 @@ export const fetchUpcomingLaunches = async () => {
   }
 };
 
-// Runs the hourly global sync if it's stale. Safe to call from any route or page —
-// failures are swallowed so callers can still serve whatever is in Mongo.
-// Detailed-payload prefetching is no longer triggered here; it runs from the
-// dedicated cron endpoint at /api/cron/prefetch instead.
-export const ensureFreshLaunches = async () => {
-  await connectDB();
-  const now = new Date();
-  const globalSync = await LaunchSync.findOne({ syncId: 'GLOBAL_LAUNCH_SYNC' });
+// One manifest sync at a time per server instance: concurrent visitors share it.
+let manifestSyncInFlight: Promise<void> | null = null;
 
-  if (
-    globalSync &&
-    now.getTime() - new Date(globalSync.lastUpdated).getTime() <= GLOBAL_SYNC_TTL_MS
-  ) {
-    return;
-  }
-
-  console.log('⏱️  [LAZY_SYNC] Manifest stale. Refreshing list-mode...');
-  try {
+async function syncManifest(): Promise<void> {
+  if (manifestSyncInFlight) return manifestSyncInFlight;
+  manifestSyncInFlight = (async () => {
+    const startedAt = new Date();
+    // Record the attempt first, so other instances (and this one, if it
+    // fails) respect the cool-down instead of piling onto the upstream API.
+    await LaunchSync.updateOne({ syncId: SYNC_ATTEMPT_ID }, { lastUpdated: startedAt }, { upsert: true });
+    console.log('⏱️  [LAZY_SYNC] Manifest stale. Refreshing...');
     await fetchUpcomingLaunches();
-    await LaunchSync.findOneAndUpdate(
-      { syncId: 'GLOBAL_LAUNCH_SYNC' },
-      { lastUpdated: now },
-      { upsert: true, new: true }
-    );
-    console.log(`✅ [SYNC_COMPLETE] List manifest updated at ${now.toISOString()}`);
-  } catch (syncError) {
-    console.warn('⚠️  [SYNC_ERROR] Failed to sync, serving cached data:', syncError);
+    await LaunchSync.updateOne({ syncId: 'GLOBAL_LAUNCH_SYNC' }, { lastUpdated: startedAt }, { upsert: true });
+    console.log(`✅ [SYNC_COMPLETE] List manifest updated in ${Date.now() - startedAt.getTime()} ms`);
+  })().finally(() => {
+    manifestSyncInFlight = null;
+  });
+  return manifestSyncInFlight;
+}
+
+/**
+ * Keeps the launch manifest fresh (hourly) without making visitors wait:
+ * when it's stale, whatever is in Mongo is served and the sync runs after
+ * the response. Only an empty database (first deploy) blocks on the sync.
+ * After a failed attempt, no retry for SYNC_FAILURE_COOLDOWN_MS. Safe to call
+ * from any page or route; never throws.
+ */
+export const ensureFreshLaunches = async () => {
+  try {
+    await connectDB();
+    const [sync, attempt] = await Promise.all([
+      LaunchSync.findOne({ syncId: 'GLOBAL_LAUNCH_SYNC' }).lean<{ lastUpdated?: Date }>(),
+      LaunchSync.findOne({ syncId: SYNC_ATTEMPT_ID }).lean<{ lastUpdated?: Date }>(),
+    ]);
+    const now = Date.now();
+    const age = sync?.lastUpdated ? now - new Date(sync.lastUpdated).getTime() : Infinity;
+    if (age <= GLOBAL_SYNC_TTL_MS) return;
+    const sinceAttempt = attempt?.lastUpdated ? now - new Date(attempt.lastUpdated).getTime() : Infinity;
+    if (sinceAttempt < SYNC_FAILURE_COOLDOWN_MS && !manifestSyncInFlight) return; // recent attempt (failed or running elsewhere)
+
+    if (age === Infinity && !(await Launch.exists({}))) {
+      await syncManifest(); // nothing to show yet: this one visitor has to wait
+      return;
+    }
+    runInBackground('manifest sync', syncManifest);
+  } catch (err: unknown) {
+    console.warn(`⚠️  [SYNC_ERROR] ${err instanceof Error ? err.message : String(err)} — serving cached data`);
   }
 };
 
@@ -300,7 +356,7 @@ export const prefetchDetailedLaunches = async () => {
  * date/status updates back into the Launch list doc so the manifest stays
  * accurate when scrubs happen.
  */
-export const fetchLaunchDetailed = async (id: string) => {
+export const fetchLaunchDetailed = async (id: string, { blocking = false }: { blocking?: boolean } = {}) => {
   await connectDB();
   console.log(`📡 [SYNC_DETAILED] Fetching detailed data for ${id}...`);
 
@@ -309,7 +365,9 @@ export const fetchLaunchDetailed = async (id: string) => {
     // stops serving a launch some time after liftoff, which would freeze
     // post-launch results (landings, deployment) at whatever we had cached.
     `${LAUNCH_LIBRARY_API}/launches/${id}/`,
-    { params: { mode: 'detailed' }, timeout: 30000 }
+    // A waiting visitor gets one short attempt; background refreshes retry.
+    { params: { mode: 'detailed' }, timeout: blocking ? BLOCKING_TIMEOUT_MS : UPSTREAM_TIMEOUT_MS },
+    blocking ? 1 : 2
   );
 
   const data = response.data;
@@ -350,14 +408,29 @@ export const fetchLaunchDetailed = async (id: string) => {
   return detailedDoc;
 };
 
+// Detailed refreshes: one per launch at a time, and a pause after a failure
+// so a struggling upstream isn't hit on every visit (in-memory, per instance).
+const detailedInFlight = new Map<string, Promise<unknown>>();
+const detailedRetryAt = new Map<string, number>();
+
+function refreshDetailed(id: string, opts: { blocking?: boolean } = {}) {
+  const running = detailedInFlight.get(id);
+  if (running) return running;
+  const task = fetchLaunchDetailed(id, opts)
+    .catch((err) => {
+      detailedRetryAt.set(id, Date.now() + SYNC_FAILURE_COOLDOWN_MS);
+      throw err;
+    })
+    .finally(() => detailedInFlight.delete(id));
+  detailedInFlight.set(id, task);
+  return task;
+}
+
 /**
- * Read a launch's detailed payload by slug, fetching from the upstream API
- * if the cache is missing or stale. Inside the T-2h → T+10min critical
- * window we refresh at a tighter TTL so date/status flips show up promptly.
- *
- * Falls back to the existing list doc (which may still carry legacy detailed
- * fields from the old architecture) if the fetch fails entirely — keeps the
- * slug page renderable instead of 404-ing on a transient upstream error.
+ * Read a launch's detailed payload by slug. Fresh cache: served as is.
+ * Stale cache: served at once, refreshed after the response (TTL 1 h, 5 min
+ * inside the T-2h → T+10min critical window). No cache at all: one short
+ * blocking fetch, falling back to the list doc so the page still renders.
  */
 export const getOrFetchLaunchDetailedBySlug = async (slug: string) => {
   await connectDB();
@@ -379,16 +452,22 @@ export const getOrFetchLaunchDetailedBySlug = async (slug: string) => {
     : Infinity;
   const isStale = !detailed || ageMs > ttl;
 
-  if (isStale) {
-    try {
-      const fresh = await fetchLaunchDetailed(listLaunch.id);
-      if (fresh) detailed = fresh;
-    } catch (err: any) {
-      console.warn(
-        `⚠️  [DETAILED_FETCH] Failed for ${listLaunch.id}: ${err?.message || 'unknown'}. Serving cache.`
-      );
+  const coolingDown = (detailedRetryAt.get(listLaunch.id) ?? 0) > now;
+  if (isStale && !coolingDown) {
+    if (detailed) {
+      runInBackground(`detailed refresh ${listLaunch.id}`, () => refreshDetailed(listLaunch.id));
+    } else {
+      try {
+        const fresh = await refreshDetailed(listLaunch.id, { blocking: true });
+        if (fresh) detailed = fresh;
+      } catch (err: unknown) {
+        console.warn(`⚠️  [DETAILED_FETCH] Failed for ${listLaunch.id}: ${err instanceof Error ? err.message : 'unknown'}. Serving list doc.`);
+        // Try again properly once the response is out.
+        detailedRetryAt.delete(listLaunch.id);
+        runInBackground(`detailed retry ${listLaunch.id}`, () => refreshDetailed(listLaunch.id));
+      }
     }
-  } else {
+  } else if (!isStale) {
     const ageMin = Math.round(ageMs / 60000);
     console.log(
       `📦 [DETAILED_CACHE] HIT for "${listLaunch.name}" (age ${ageMin}min, critical=${inCriticalWindow})`
