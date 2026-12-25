@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, Menu, X, ArrowUpRight } from 'lucide-react';
+import { ChevronLeft, Menu, X } from 'lucide-react';
 
 const SCROLL_DELTA_THRESHOLD = 8;
 const ALWAYS_SHOW_BELOW = 60;
@@ -144,11 +144,12 @@ export default function AppHeader() {
 
         {/* Mobile Menu Trigger */}
         <button
-          className="md:hidden flex items-center justify-center p-2 text-white hover:text-[#FF6B35] transition-colors"
+          className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 text-white transition-colors hover:border-white/40 md:hidden"
           onClick={() => setIsMobileOpen(true)}
           aria-label="Open menu"
+          aria-expanded={isMobileOpen}
         >
-          <Menu className="w-6 h-6" />
+          <Menu className="h-4 w-4" />
         </button>
       </header>
 
@@ -158,48 +159,31 @@ export default function AppHeader() {
         onClick={() => setIsMobileOpen(false)}
       />
 
-      {/* Mobile Sidebar */}
+      {/* Mobile menu — minimal: a label, the close button, five links. */}
       <div
-        className={`fixed inset-y-0 right-0 w-[85vw] max-w-[400px] z-50 pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)] pr-[env(safe-area-inset-right,0px)] bg-[#0a0a0a]/95 backdrop-blur-2xl border-l border-white/10 transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] flex flex-col md:hidden ${isMobileOpen ? 'translate-x-0 shadow-[-20px_0_40px_rgba(0,0,0,0.5)]' : 'translate-x-full'}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Menu"
+        className={`fixed inset-y-0 right-0 z-50 flex w-[78vw] max-w-[320px] flex-col border-l border-white/10 bg-[#0a0a0a]/95 pt-[env(safe-area-inset-top,0px)] pr-[env(safe-area-inset-right,0px)] pb-[env(safe-area-inset-bottom,0px)] backdrop-blur-2xl transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] md:hidden ${isMobileOpen ? 'translate-x-0' : 'translate-x-full'}`}
       >
-        {/* Sidebar Header */}
-        <div className="flex items-center justify-between px-6 py-6 border-b border-white/10 shrink-0">
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-widest text-zinc-400">
-              <span className="w-1.5 h-1.5 bg-[#FF6B35] animate-pulse"></span>
-              SYS.NAV //
-            </div>
-            <div className="text-white font-black uppercase text-sm tracking-widest">
-              Launch Window
-            </div>
-          </div>
+        <div className="flex shrink-0 items-center justify-between px-6 py-4">
+          <span className="font-mono text-[11px] uppercase tracking-[0.18em] text-zinc-500">Menu</span>
           <button
             onClick={() => setIsMobileOpen(false)}
-            className="group relative w-12 h-12 flex items-center justify-center overflow-hidden border border-white/10 text-white transition-all hover:border-[#FF6B35]"
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 text-zinc-300 transition-colors hover:border-white/40 hover:text-white"
             aria-label="Close menu"
           >
-            <div className="absolute inset-0 bg-[#FF6B35] translate-y-full group-hover:translate-y-0 transition-transform duration-300 ease-out" />
-            <X className="w-5 h-5 relative z-10 group-hover:text-black transition-colors" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
-        {/* Sidebar Links */}
-        <nav className="flex flex-col px-6 py-8 overflow-y-auto overscroll-contain grow gap-2">
-          <MobileNavLink href="/" label="HOME" isActive={isHome} index={0} isMobileOpen={isMobileOpen} />
-          <MobileNavLink href="/launches" label="LAUNCHES" isActive={isLaunches} index={1} isMobileOpen={isMobileOpen} />
-          <MobileNavLink href="/articles" label="NEWS" isActive={isArticles} index={2} isMobileOpen={isMobileOpen} />
-          <MobileNavLink href="/starship" label="STARSHIP" isActive={isStarship} index={3} isMobileOpen={isMobileOpen} />
-          <MobileNavLink href="/tracker" label="TRACKER" isActive={isTracker} index={4} isMobileOpen={isMobileOpen} />
+        <nav className="flex grow flex-col gap-1 overflow-y-auto overscroll-contain px-6 py-6">
+          <MobileNavLink href="/" label="Home" isActive={isHome} index={0} isMobileOpen={isMobileOpen} />
+          <MobileNavLink href="/launches" label="Launches" isActive={isLaunches} index={1} isMobileOpen={isMobileOpen} />
+          <MobileNavLink href="/articles" label="News" isActive={isArticles} index={2} isMobileOpen={isMobileOpen} />
+          <MobileNavLink href="/starship" label="Starship" isActive={isStarship} index={3} isMobileOpen={isMobileOpen} />
+          <MobileNavLink href="/tracker" label="Tracker" isActive={isTracker} index={4} isMobileOpen={isMobileOpen} />
         </nav>
-
-        {/* Sidebar Footer */}
-        <div className="px-6 pb-4 pt-4 shrink-0 flex flex-col gap-4 border-t border-white/10 bg-white/[0.02]">
-          <div className="flex items-center justify-end">
-            <p className="font-mono text-[10px] text-zinc-500 uppercase tracking-widest tabular-nums">
-              {today}
-            </p>
-          </div>
-        </div>
       </div>
     </>
   );
@@ -210,21 +194,12 @@ function MobileNavLink({ href, label, isActive, index, isMobileOpen }: { href: s
   return (
     <Link
       href={href}
-      className={`group relative flex items-center py-4 text-4xl font-black uppercase tracking-tighter transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${isActive ? 'text-white' : 'text-zinc-500 hover:text-white'} ${isMobileOpen ? 'translate-x-0 opacity-100' : 'translate-x-8 opacity-0'}`}
-      style={{ transitionDelay: `${index * 50}ms` }}
-      onClick={() => {
-        // Optionally close mobile menu on navigation via Next.js router events or state,
-        // but the main component already has a useEffect on pathname change to close it.
-      }}
+      aria-current={isActive ? 'page' : undefined}
+      className={`flex items-center justify-between py-2.5 text-[22px] font-medium tracking-[-0.02em] transition-[color,transform,opacity] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${isActive ? 'text-white' : 'text-zinc-500 hover:text-white'} ${isMobileOpen ? 'translate-x-0 opacity-100' : 'translate-x-6 opacity-0'}`}
+      style={{ transitionDelay: isMobileOpen ? `${80 + index * 40}ms` : '0ms' }}
     >
-      <div className={`absolute left-0 w-1.5 h-full transition-all duration-300 ${isActive ? 'bg-[#FF6B35] scale-y-100' : 'bg-white/10 scale-y-0 group-hover:scale-y-100'}`} />
-
-      <span className="flex items-center gap-4 pl-6 transition-transform duration-300 group-hover:translate-x-2">
-        <span className="font-mono text-xs text-zinc-600 font-normal tracking-widest">
-          0{index + 1}
-        </span>
-        {label}
-      </span>
+      {label}
+      {isActive && <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-[#FF6B35]" />}
     </Link>
   );
 }
