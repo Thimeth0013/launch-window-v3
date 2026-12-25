@@ -581,7 +581,16 @@ function TrajectoryLegend({ trajectory, objects }: { trajectory: Trajectory; obj
   const tracked = objects.length > 0;
   const live = !tracked && trajectory.mode === 'modelled';
   // Oldest element set among the objects: how current the shown orbits are.
-  const epoch = tracked ? new Date(Math.min(...objects.map((o) => o.epoch.getTime()))) : null;
+  // CelesTrak updates objects separately, so their elements can differ in
+  // age: show the range ("2026-12-24 18:40–23:25 UTC"), not just the oldest.
+  const epochs = tracked ? objects.map((o) => o.epoch.getTime()) : [];
+  const fmtEpoch = (t: number) => new Date(t).toISOString().slice(0, 16).replace('T', ' ');
+  const epochText = (() => {
+    if (!epochs.length) return null;
+    const [lo, hi] = [fmtEpoch(Math.min(...epochs)), fmtEpoch(Math.max(...epochs))];
+    if (lo === hi) return `${lo} UTC`;
+    return lo.slice(0, 10) === hi.slice(0, 10) ? `${lo}–${hi.slice(11)} UTC` : `${lo} – ${hi} UTC`;
+  })();
   const modelBasis = `${trajectory.model.basis}; ${trajectory.model.inclinationDeg}° inclination, ~${trajectory.model.altitudeKm} km`;
   return (
     <>
@@ -604,9 +613,8 @@ function TrajectoryLegend({ trajectory, objects }: { trajectory: Trajectory; obj
       <p className="mt-3 text-[11px] leading-relaxed text-zinc-500">
         {tracked ? (
           <>
-            Orbits and positions from CelesTrak tracking data (elements as of{' '}
-            {epoch!.toISOString().slice(0, 16).replace('T', ' ')} UTC). The ascent and booster paths are modelled, not
-            telemetry.
+            Orbits and positions from CelesTrak tracking data (elements dated {epochText}). The ascent and booster
+            paths are modelled, not telemetry.
           </>
         ) : live ? (
           <>Modelled from the pad and target orbit ({modelBasis}), not live telemetry.</>
