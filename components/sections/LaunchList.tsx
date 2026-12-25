@@ -1,9 +1,9 @@
 "use client";
 
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useDeferredValue } from 'react';
 import gsap from 'gsap';
 import ScrollTrigger from 'gsap/ScrollTrigger';
-import { Search, Rocket, X, ChevronUp, ChevronDown } from 'lucide-react';
+import { Search, Rocket, X } from 'lucide-react';
 import LaunchCard from '../ui/LaunchCard';
 
 interface LaunchListProps {
@@ -13,6 +13,8 @@ interface LaunchListProps {
 export default function LaunchList({ initialLaunches }: LaunchListProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [showCompleted, setShowCompleted] = useState(false);
+  // The switch moves at once; the card grid follows in a background render.
+  const listCompleted = useDeferredValue(showCompleted);
   const gridRef = useRef<HTMLDivElement>(null);
 
   const now = new Date();
@@ -22,8 +24,8 @@ export default function LaunchList({ initialLaunches }: LaunchListProps) {
     const isCompleted = launchDate < now;
 
     // Filter by completed/upcoming status
-    if (showCompleted && !isCompleted) return false;
-    if (!showCompleted && isCompleted) return false;
+    if (listCompleted && !isCompleted) return false;
+    if (!listCompleted && isCompleted) return false;
 
     // Filter by search query
     const searchStr = searchQuery.toLowerCase();
@@ -37,46 +39,45 @@ export default function LaunchList({ initialLaunches }: LaunchListProps) {
     // Sort upcoming launches in ascending order (soonest first)
     const dateA = new Date(a.date).getTime();
     const dateB = new Date(b.date).getTime();
-    return showCompleted ? dateB - dateA : dateA - dateB;
+    return listCompleted ? dateB - dateA : dateA - dateB;
   });
 
   const upcomingCount = initialLaunches.filter(l => new Date(l.date) >= now).length;
   const completedCount = initialLaunches.filter(l => new Date(l.date) < now).length;
 
-  // Scroll-triggered fade-in for the launch cards. Re-runs when the
-  // upcoming/completed toggle flips since the entire card set is swapped out.
-  // On first load the cards already on screen stay put — hiding them after
-  // hydration made them blink out and back. After a toggle, all of them fade in.
-  const shownFor = useRef(showCompleted);
+  // Card entrance. First load: cards already on screen stay put (hiding them
+  // after hydration made them blink); the rest fade in as they scroll into
+  // view. After Upcoming/Recent: the cards on screen do a quick staggered
+  // fade — hiding every card and waiting on ScrollTrigger felt sluggish.
+  const shownFor = useRef(listCompleted);
   useEffect(() => {
     if (!gridRef.current) return;
     gsap.registerPlugin(ScrollTrigger);
-    const toggled = shownFor.current !== showCompleted;
-    shownFor.current = showCompleted;
+    const toggled = shownFor.current !== listCompleted;
+    shownFor.current = listCompleted;
 
     const ctx = gsap.context(() => {
       const cards = gsap.utils.toArray<HTMLElement>('[data-launch-card]');
       if (cards.length === 0) return;
-      const hide = toggled ? cards : cards.filter((c) => c.getBoundingClientRect().top > window.innerHeight * 0.88);
-      if (hide.length > 0) gsap.set(hide, { opacity: 0, y: 40 });
+      const fold = window.innerHeight * 0.88;
+      const inView = cards.filter((c) => c.getBoundingClientRect().top <= fold);
+      const below = cards.filter((c) => c.getBoundingClientRect().top > fold);
 
-      ScrollTrigger.batch('[data-launch-card]', {
+      if (toggled && inView.length) {
+        gsap.fromTo(inView, { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.5, stagger: 0.03, ease: 'expo.out' });
+      }
+      if (below.length === 0) return;
+      gsap.set(below, { opacity: 0, y: 40 });
+      ScrollTrigger.batch(below, {
         start: 'top 88%',
         onEnter: (elements) => {
-          gsap.to(elements, {
-            opacity: 1,
-            y: 0,
-            duration: 0.7,
-            stagger: 0.08,
-            ease: 'power2.out',
-            overwrite: true,
-          });
+          gsap.to(elements, { opacity: 1, y: 0, duration: 1, stagger: 0.08, ease: 'expo.out', overwrite: true });
         },
       });
     }, gridRef);
 
     return () => ctx.revert();
-  }, [showCompleted]);
+  }, [listCompleted]);
 
   // Searching without scrolling would otherwise leave below-fold cards stuck
   // at the pre-scroll opacity 0 — their ScrollTrigger never fired. Force-reveal
@@ -99,66 +100,66 @@ export default function LaunchList({ initialLaunches }: LaunchListProps) {
 
   return (
     <>
-      {/* Header Section */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between mb-1 pb-12 gap-6">
+      {/* Header */}
+      <div className="flex flex-col gap-8 pb-12 md:flex-row md:items-end md:justify-between md:pb-16">
         <div>
-          <h1 className="text-2xl md:text-4xl tracking-tighter font-black uppercase text-white">
-            {showCompleted ? 'Recent Launches' : 'Upcoming Launches'}<span className="text-[#FF6B35]">.</span>
-          </h1>
-          <p className="text-gray-500 font-mono text-xs uppercase ml-1 tracking-[0.2em] mt-2">
-            Global Orbital Manifest // {filteredLaunches.length} Missions {showCompleted ? 'Completed' : 'Tracked'}
+          <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-zinc-500">
+            Global orbital manifest <span className="text-zinc-700">/</span> {filteredLaunches.length}{' '}
+            {showCompleted ? 'completed' : 'tracked'}
           </p>
+          <h1 className="mt-3 text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.035em] text-white md:text-6xl">
+            {showCompleted ? 'Recent Launches' : 'Upcoming Launches'}
+            <span className="text-[#FF6B35]">.</span>
+          </h1>
         </div>
 
-        {/* Controls Container */}
-        <div className="flex flex-row gap-2 md:gap-4 w-full md:w-auto">
+        {/* Controls */}
+        <div className="flex w-full flex-col gap-3 sm:flex-row md:w-auto">
+          {/* Upcoming / Recent */}
+          <div role="group" aria-label="Show" className="flex shrink-0 rounded-full border border-white/15 p-1">
+            {([false, true] as const).map((completed) => {
+              const active = showCompleted === completed;
+              return (
+                <button
+                  key={String(completed)}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setShowCompleted(completed)}
+                  className={`flex flex-1 items-center justify-center gap-2 rounded-full px-4 py-2 text-sm font-medium transition-colors duration-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF6B35] sm:flex-none ${
+                    active ? 'bg-white text-black' : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  {completed ? 'Recent' : 'Upcoming'}
+                  <span className={`font-mono text-[11px] tabular-nums ${active ? 'text-black/50' : 'text-zinc-600'}`}>
+                    {completed ? completedCount : upcomingCount}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
 
-          {/* Toggle Switch */}
-          <button
-            onClick={() => setShowCompleted(!showCompleted)}
-            className={`
-              relative flex items-center justify-center gap-1 md:gap-3 px-3 md:px-6 py-4 
-              border transition-all font-mono text-[10px] md:text-xs tracking-widest uppercase shrink-0
-              ${showCompleted
-                ? 'border-[#FF6B35]/40 text-[#FF6B35] bg-[#FF6B35]/5'
-                : 'border-[#18BBF7]/40 text-[#18BBF7] bg-[#18BBF7]/5'
-              }
-              hover:bg-white/5
-            `}
-          >
-            {showCompleted ? (
-              <>
-                <ChevronDown className="w-3 h-3 md:w-4 md:h-4" />
-                <span>T+ ({completedCount})</span>
-              </>
-            ) : (
-              <>
-                <ChevronUp className="w-3 h-3 md:w-4 md:h-4" />
-                <span>T- ({upcomingCount})</span>
-              </>
-            )}
-          </button>
-
-          {/* Search Bar Container */}
-          <div className="relative group flex-1 md:w-130">
-            <div className="absolute inset-y-0 left-3 md:left-4 flex items-center pointer-events-none">
-              <Search className={`w-3 h-3 md:w-4 md:h-4 transition-colors duration-300 ${searchQuery ? 'text-[#18BBF7]' : 'text-gray-600'}`} />
-            </div>
-
+          {/* Search */}
+          <div className="relative flex-1 md:w-96">
+            <Search
+              aria-hidden
+              className={`pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 transition-colors duration-300 ${searchQuery ? 'text-white' : 'text-zinc-500'}`}
+            />
             <input
-              type="text"
-              placeholder="SEARCH..."
+              type="search"
+              aria-label="Search launches"
+              placeholder="Search launches, providers, sites"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full py-4 pl-9 pr-9 md:pl-12 md:pr-12 text-white font-mono text-[10px] md:text-sm tracking-widest focus:outline-none border border-[#18BBF7]/40 focus:border-[#18BBF7] transition-all placeholder:text-gray-600"
+              className="h-full min-h-11 w-full rounded-full border border-white/15 bg-white/3 py-2.5 pl-11 pr-11 text-sm text-white transition-colors duration-300 placeholder:text-zinc-500 hover:border-white/25 focus:border-white/50 focus:outline-none [&::-webkit-search-cancel-button]:hidden"
             />
-
             {searchQuery && (
               <button
-                onClick={() => setSearchQuery("")}
-                className="absolute inset-y-0 right-3 md:right-4 flex items-center text-gray-500 hover:text-[#FF6B35] transition-colors"
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear search"
+                className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-zinc-400 transition-colors hover:bg-white/10 hover:text-white"
               >
-                <X className="w-4 h-4 md:w-5 md:h-5" />
+                <X className="h-4 w-4" />
               </button>
             )}
           </div>
@@ -167,7 +168,7 @@ export default function LaunchList({ initialLaunches }: LaunchListProps) {
 
       {/* Grid Display */}
       {filteredLaunches.length > 0 ? (
-        <div ref={gridRef} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+        <div ref={gridRef} className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:gap-6 xl:grid-cols-3">
           {filteredLaunches.map((launch) => (
             <div key={launch.slug} data-launch-card className="h-full">
               <LaunchCard launch={launch} />
@@ -175,15 +176,27 @@ export default function LaunchList({ initialLaunches }: LaunchListProps) {
           ))}
         </div>
       ) : (
-        <div className="flex flex-col items-center justify-center py-40 border border-dashed border-gray-900 rounded-xl bg-[#050505]">
-          <Rocket className="w-16 h-16 text-gray-900 mb-6" />
-          <p className="text-gray-600 font-mono text-sm uppercase tracking-[0.3em]">No matching trajectories</p>
-          <button
-            onClick={() => setSearchQuery("")}
-            className="mt-6 px-6 py-2 border border-[#18BBF7]/30 text-[#18BBF7] text-[10px] font-black hover:bg-[#18BBF7] hover:text-black transition-all uppercase tracking-widest"
-          >
-            Clear Data Filter
-          </button>
+        <div className="flex flex-col items-center justify-center border-t border-white/10 py-32 text-center">
+          <Rocket className="mb-6 h-10 w-10 text-zinc-700" strokeWidth={1.25} />
+          {searchQuery ? (
+            <>
+              <p className="text-lg text-zinc-300">
+                No launches match <span className="text-white">&ldquo;{searchQuery}&rdquo;</span>
+              </p>
+              <p className="mt-1 text-sm text-zinc-500">Try a rocket, provider or launch site.</p>
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="mt-8 rounded-full border border-white/20 px-5 py-2.5 text-sm font-medium text-white transition-colors duration-300 hover:bg-white hover:text-black"
+              >
+                Clear search
+              </button>
+            </>
+          ) : (
+            <p className="text-lg text-zinc-300">
+              {showCompleted ? 'No launches in the last 30 days.' : 'Nothing on the manifest right now.'}
+            </p>
+          )}
         </div>
       )}
     </>

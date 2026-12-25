@@ -78,7 +78,8 @@ export default async function LaunchesPage() {
 
       {/* FOREGROUND CONTENT: Relative position to sit above the background */}
       <div className="relative z-10">
-        <div className="max-w-8xl mx-auto py-12 md:py-16 px-8 md:px-12">
+        {/* Same side padding as the header, so the title lines up under "Back". */}
+        <div className="mx-auto max-w-[1600px] px-4 pb-24 pt-20 md:px-8 md:pt-24">
           <LaunchList initialLaunches={launches} />
         </div>
       </div>
