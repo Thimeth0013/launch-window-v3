@@ -56,11 +56,18 @@ export default function TimelineEngine({ launchDate: initialLaunchDate, launchId
   const lastFetch = useRef(0);
   const lastFocused = useRef<number | null>(null);
 
-  // Follow slips: re-read the launch time every 30 s.
+  // Follow slips: re-read the launch time every 30 s — but only around launch
+  // (T-6 h to T+1 h) and while the tab is visible. Each poll downloads the
+  // whole detailed launch doc; outside that window the time doesn't change
+  // minute to minute, and the page was rendered with fresh data anyway (so no
+  // poll on mount either).
   useEffect(() => {
+    lastFetch.current = Date.now();
     async function refresh() {
       const now = Date.now();
       if (now - lastFetch.current < 30_000) return;
+      const toLaunch = launchDate.getTime() - now;
+      if (toLaunch > 6 * 3600_000 || toLaunch < -3600_000 || document.visibilityState !== 'visible') return;
       lastFetch.current = now;
       try {
         const res = await fetch(`/api/launches/${launchId}`);
@@ -72,7 +79,6 @@ export default function TimelineEngine({ launchDate: initialLaunchDate, launchId
         console.error('[TIMELINE] Error fetching launch time:', error);
       }
     }
-    refresh();
     const id = setInterval(refresh, 30_000);
     return () => clearInterval(id);
   }, [launchId, launchDate]);
