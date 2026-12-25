@@ -1,22 +1,16 @@
 // app/layout.tsx
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
-import { Inter, Space_Grotesk, JetBrains_Mono } from "next/font/google";
+import { Geist, Geist_Mono } from "next/font/google";
 import { cn } from "@/lib/utils";
 import PageTransition from "@/components/PageTransition";
 import AppFooter from "@/components/sections/AppFooter";
 
-const inter = Inter({ subsets: ['latin'], variable: '--font-sans' });
-const spaceGrotesk = Space_Grotesk({
-  subsets: ['latin'],
-  variable: '--font-display',
-  weight: ['400', '500', '700'],
-});
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ['latin'],
-  variable: '--font-mono',
-  weight: ['400', '500', '700'],
-});
+// One clean grotesk for text and display (--font-display points at it in
+// globals.css; display sizes just track tighter), and its mono sibling for
+// labels and figures. Both are variable fonts.
+const geist = Geist({ subsets: ['latin'], variable: '--font-sans' });
+const geistMono = Geist_Mono({ subsets: ['latin'], variable: '--font-mono' });
 
 // viewport-fit=cover paints under the notch / home indicator (fixed UI pads
 // itself back out with env(safe-area-inset-*)); resizes-content lets the
@@ -46,9 +40,8 @@ export default function RootLayout({
       lang="en"
       className={cn(
         "font-sans",
-        inter.variable,
-        spaceGrotesk.variable,
-        jetbrainsMono.variable
+        geist.variable,
+        geistMono.variable
       )}
     >
       <body>
