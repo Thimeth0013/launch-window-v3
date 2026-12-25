@@ -8,10 +8,10 @@ import type { ReactNode } from 'react';
 // is a plain-English sentence built from the data, beside a small visual of
 // the same data. No boxes, no nested cards: hairlines and whitespace only.
 //
-// COLOUR RULE
-//   cyan   #18BBF7  structure & interaction: chapter titles, the spine and its
-//                   nodes, links, focus.
-//   orange #FF6B35  this launch: chapter numbers,
+// COLOUR RULE (one accent, like the rest of the site)
+//   zinc/white      structure: chapter titles, the spine track, links at rest.
+//   orange #FF6B35  this launch and interaction: chapter numbers, the spine
+//                   fill and lit nodes, link hover and focus,
 //                   the highlighted mark in every visual (this booster flight,
 //                   the target orbit, the return arc, T-0, primary bars) and
 //                   anything live (timeline "now", the mission log).
@@ -19,7 +19,6 @@ import type { ReactNode } from 'react';
 //   zinc            prose, labels, supporting copy.
 //   green/amber/red verdicts only (success, marginal, failure).
 
-export const CYAN = '#18BBF7';
 export const ORANGE = '#FF6B35';
 
 export type Tone = 'go' | 'warn' | 'fail';
@@ -164,7 +163,7 @@ export function TextLink({ href, children }: { href: string; children: ReactNode
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className="-my-3 inline-flex items-center gap-1.5 py-3 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#18BBF7] transition-colors hover:text-white active:opacity-70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#18BBF7]"
+      className="-my-3 inline-flex items-center gap-1.5 py-3 text-[11px] font-semibold uppercase tracking-[0.12em] text-zinc-200 transition-colors hover:text-[#FF6B35] active:opacity-70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF6B35]"
     >
       {children}
       <span aria-hidden="true">↗</span>

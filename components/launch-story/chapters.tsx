@@ -893,13 +893,13 @@ export function newsChapter({ news }: StoryContext): ChapterSpec | null {
               href={a.url}
               target="_blank"
               rel="noopener noreferrer"
-              className="group block py-2.5 active:opacity-70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#18BBF7]"
+              className="group block py-2.5 active:opacity-70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF6B35]"
             >
               <div className="text-[11px] font-medium uppercase tracking-[0.1em] text-zinc-500">
                 <span className="text-[#FF6B35]">{a.news_site}</span> · {formatDate(a.published_at)}
               </div>
-              <div className="mt-1 text-[15px] leading-snug text-zinc-100 transition-colors group-hover:text-[#18BBF7]">
-                {a.title} <span aria-hidden="true" className="text-zinc-600 group-hover:text-[#18BBF7]">↗</span>
+              <div className="mt-1 text-[15px] leading-snug text-zinc-100 transition-colors group-hover:text-[#FF6B35]">
+                {a.title} <span aria-hidden="true" className="text-zinc-600 group-hover:text-[#FF6B35]">↗</span>
               </div>
             </a>
           </li>

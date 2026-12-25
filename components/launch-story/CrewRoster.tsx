@@ -22,7 +22,7 @@ export default function CrewRoster({ crew }: { crew: any[] }) {
               <button
                 type="button"
                 onClick={() => setSelected(member)}
-                className="group w-full text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#18BBF7]"
+                className="group w-full text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FF6B35]"
               >
                 <div className="aspect-square w-full overflow-hidden bg-zinc-950">
                   {a.image?.thumbnail_url && (
@@ -37,7 +37,7 @@ export default function CrewRoster({ crew }: { crew: any[] }) {
                 <div className="mt-3 text-[11px] font-medium uppercase tracking-[0.12em] text-zinc-500">
                   {member.role?.role}
                 </div>
-                <div className="mt-0.5 text-sm font-semibold leading-snug text-white transition-colors group-hover:text-[#18BBF7]">
+                <div className="mt-0.5 text-sm font-semibold leading-snug text-white transition-colors group-hover:text-[#FF6B35]">
                   {a.name}
                 </div>
                 <div className="mt-0.5 text-[11px] text-zinc-500">

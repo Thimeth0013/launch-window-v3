@@ -28,19 +28,19 @@ export default function Chapter({ index, spec }: { index: number; spec: ChapterS
       className="relative scroll-mt-24 pl-6 md:pl-12"
     >
       {/* Spine marker. A black halo breaks the line around it so it floats;
-          grey until the fill reaches it, then a muted blue. SlugScrollAnimator
+          grey until the fill reaches it, then orange. SlugScrollAnimator
           flips data-on from the fill's own progress. On by default for no-JS. */}
       <span
         aria-hidden="true"
         data-story-node
         data-on="true"
-        className="absolute left-0 top-[4px] h-2 w-2 -translate-x-1/2 rotate-45 bg-zinc-700 shadow-[0_0_0_5px_#000] transition-colors duration-500 data-[on=true]:bg-[#18BBF7]/80"
+        className="absolute left-0 top-[4px] h-2 w-2 -translate-x-1/2 rotate-45 bg-zinc-700 shadow-[0_0_0_5px_#000] transition-colors duration-500 data-[on=true]:bg-[#FF6B35]"
       />
       <div className={right ? 'grid grid-cols-1 gap-10 lg:grid-cols-12 lg:gap-16' : ''}>
         <div className={right ? cols.left : cols.alone}>
           <h2
             id={`chapter-${id}-title`}
-            className="flex items-baseline gap-3 text-xs font-bold uppercase tracking-[0.2em] text-[#18BBF7]"
+            className="flex items-baseline gap-3 font-mono text-[11px] font-medium uppercase tracking-[0.18em] text-zinc-300"
           >
             <span className="font-mono font-semibold text-[#FF6B35]">{String(index).padStart(2, '0')}</span>
             {title}

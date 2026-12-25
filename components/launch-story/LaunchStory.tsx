@@ -49,13 +49,13 @@ export default function LaunchStory({ launch, news = [] }: { launch: any; news?:
 
   return (
     <div data-story className="relative">
-      {/* Spine: a faint track with a soft blue fill that follows scroll
+      {/* Spine: a faint track with a soft orange fill that follows scroll
           progress. Deliberately quiet — it orients, it doesn't decorate. */}
       <div aria-hidden="true" className="absolute bottom-0 left-0 top-1 w-px bg-white/[0.07]">
-        <div data-story-progress className="h-full w-full origin-top bg-[#18BBF7]/45" />
+        <div data-story-progress className="h-full w-full origin-top bg-[#FF6B35]/50" />
       </div>
 
-      <div className="space-y-24 md:space-y-32">
+      <div className="space-y-20 md:space-y-24">
         {chapters.map((spec, i) => (
           <Chapter key={spec.id} index={i + 1} spec={spec} />
         ))}

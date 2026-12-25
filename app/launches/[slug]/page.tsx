@@ -103,13 +103,15 @@ export default async function LaunchDetailPage({ params }: LaunchDetailPageProps
               <HeroImage
                 src={launch.image.image_url}
                 alt={launch.name}
-                className="w-full h-full md:h-auto object-cover opacity-40 md:opacity-60"
+                className="h-full w-full object-cover opacity-75 md:opacity-85"
               />
             </div>
 
             {/* Gradient Overlays */}
-            <div data-hero-overlay className="absolute inset-0 bg-linear-to-t from-black via-black/60 to-transparent" />
-            <div data-hero-overlay className="absolute inset-0 bg-black/20 md:bg-black/0" />
+            {/* Lighter than before so the photo reads: dark only where the
+                text sits (centre) and where the page continues (bottom). */}
+            <div data-hero-overlay className="absolute inset-0 bg-linear-to-t from-black via-black/35 to-black/25" />
+            <div data-hero-overlay className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(0,0,0,0.5)_0%,rgba(0,0,0,0.15)_55%,transparent_80%)]" />
           </>
         )}
 
@@ -169,15 +171,16 @@ export default async function LaunchDetailPage({ params }: LaunchDetailPageProps
       </div>
 
       {/* THE STORY — mission → rocket → booster → crew → pad → window → flight plan → destination → recovery → history → watch → log */}
-      <div className="max-w-8xl mx-auto px-6 md:px-12 py-16 md:py-24">
+      {/* Same side padding as the header and the other pages. */}
+      <div className="mx-auto max-w-[1600px] px-4 py-16 md:px-8 md:py-24">
         <LaunchStory launch={launch} news={news} />
 
         <a
           href="#chapter-watch"
-          className="fixed bottom-[calc(2rem_+_env(safe-area-inset-bottom,0px))] right-[calc(1.5rem_+_env(safe-area-inset-right,0px))] z-50 inline-flex items-center gap-2 bg-black/20 backdrop-blur-md px-4 py-3 text-xs font-medium uppercase tracking-wider text-white/80 hover:bg-[#FF6B35]/40 active:bg-[#FF6B35]/40 border border-white/10"
+          className="fixed bottom-[calc(2rem_+_env(safe-area-inset-bottom,0px))] right-[calc(1.5rem_+_env(safe-area-inset-right,0px))] z-50 inline-flex items-center gap-2 rounded-full border border-white/15 bg-black/50 px-4 py-2.5 text-sm font-medium text-white backdrop-blur-md transition-colors duration-300 hover:border-[#FF6B35] hover:bg-[#FF6B35] hover:text-black active:bg-[#FF6B35]"
           title="Go to broadcasts"
         >
-          ↓ Live Broadcasts
+          ↓ Live broadcasts
         </a>
 
       </div>
