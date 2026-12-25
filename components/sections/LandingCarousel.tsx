@@ -3,7 +3,7 @@
 import { useEffect, useRef, useCallback, useState } from 'react';
 import gsap from 'gsap';
 import Link from 'next/link';
-import { ChevronRight, ExternalLink, Telescope, Rocket, Newspaper } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Telescope, Rocket, Newspaper } from 'lucide-react';
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
@@ -30,6 +30,14 @@ interface CarouselSlide {
 interface LandingCarouselProps {
   slides: CarouselSlide[];
 }
+
+// Same pill as the hero's "Explore Launches": label, then the arrow in a
+// black circle; orange on hover. The secondary link is plain text.
+const PRIMARY_CTA =
+  'group/cta inline-flex items-center gap-4 rounded-full bg-white py-1.5 pl-5 pr-1.5 text-sm font-medium text-black transition-colors duration-300 hover:bg-[#FF6B35] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FF6B35]';
+const CTA_ICON = 'flex h-8 w-8 items-center justify-center rounded-full bg-black text-white';
+const SECONDARY_CTA =
+  'group/sec inline-flex items-center gap-2 text-sm font-medium text-zinc-300 transition-colors duration-300 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FF6B35]';
 
 /* ------------------------------------------------------------------ */
 /* Component                                                           */
@@ -127,7 +135,7 @@ export default function LandingCarousel({ slides }: LandingCarouselProps) {
       tl.to(currentImg, { opacity: 0, scale: 1.08, duration: 0.5 }, 0);
     }
     tl.to(elements.meta, { opacity: 0, y: -20, duration: 0.35 }, 0.05);
-    tl.to(elements.title, { opacity: 0, x: -40, duration: 0.4 }, 0.08);
+    tl.to(elements.title, { opacity: 0, y: -16, duration: 0.4 }, 0.08);
     tl.to(elements.desc, { opacity: 0, y: 20, duration: 0.35 }, 0.1);
     tl.to(elements.cta, { opacity: 0, y: 30, duration: 0.35 }, 0.12);
     tl.to(elements.index, { opacity: 0, x: 20, duration: 0.3 }, 0.05);
@@ -163,8 +171,8 @@ export default function LandingCarousel({ slides }: LandingCarouselProps) {
       0.65,
     );
     tl.fromTo(elements.title,
-      { opacity: 0, x: 60, skewX: -4 },
-      { opacity: 1, x: 0, skewX: 0, duration: 0.5, ease: 'power3.out' },
+      { opacity: 0, y: 28 },
+      { opacity: 1, y: 0, duration: 0.8, ease: 'expo.out' },
       0.7,
     );
     tl.fromTo(elements.desc,
@@ -173,8 +181,8 @@ export default function LandingCarousel({ slides }: LandingCarouselProps) {
       0.8,
     );
     tl.fromTo(elements.cta,
-      { opacity: 0, y: 30, scale: 0.95 },
-      { opacity: 1, y: 0, scale: 1, duration: 0.45, ease: 'back.out(1.4)' },
+      { opacity: 0, y: 20 },
+      { opacity: 1, y: 0, duration: 0.7, ease: 'expo.out' },
       0.85,
     );
   }, [active, slides, populateSlide]);
@@ -228,8 +236,8 @@ export default function LandingCarousel({ slides }: LandingCarouselProps) {
       0.4,
     );
     entrance.fromTo(titleRef.current,
-      { opacity: 0, x: 80, skewX: -6 },
-      { opacity: 1, x: 0, skewX: 0, duration: 0.7 },
+      { opacity: 0, y: 32 },
+      { opacity: 1, y: 0, duration: 1, ease: 'expo.out' },
       0.5,
     );
     entrance.fromTo(descRef.current,
@@ -238,8 +246,8 @@ export default function LandingCarousel({ slides }: LandingCarouselProps) {
       0.7,
     );
     entrance.fromTo(ctaRef.current,
-      { opacity: 0, y: 40, scale: 0.9 },
-      { opacity: 1, y: 0, scale: 1, duration: 0.6, ease: 'back.out(1.4)' },
+      { opacity: 0, y: 24 },
+      { opacity: 1, y: 0, duration: 0.9, ease: 'expo.out' },
       0.8,
     );
 
@@ -275,12 +283,12 @@ export default function LandingCarousel({ slides }: LandingCarouselProps) {
       {/* Index label (top-right) */}
       <div
         ref={indexRef}
-        className="absolute top-6 right-8 z-10 flex items-center gap-3 font-mono text-[10px] uppercase tracking-[0.4em]"
+        className="absolute top-6 right-8 z-10 flex items-center gap-3 font-mono text-[10px] uppercase tracking-[0.2em]"
         style={{ willChange: 'transform, opacity' }}
       >
-        <span data-accent className="font-black text-[#FF6B35]">[01]</span>
+        <span data-accent className="font-medium text-[#FF6B35]">[01]</span>
         <span className="text-zinc-500">/</span>
-        <span data-label className="text-zinc-300 font-bold">—</span>
+        <span data-label className="text-zinc-300">—</span>
       </div>
 
       {/* Content — extra bottom padding so CTAs clear the nav/dots/progress bar */}
@@ -288,59 +296,54 @@ export default function LandingCarousel({ slides }: LandingCarouselProps) {
         <div className="max-w-3xl">
           <p
             ref={metaRef}
-            className="font-mono text-[10px] md:text-[11px] uppercase tracking-[0.3em] mb-3"
-            style={{ color: '#18BBF7', willChange: 'transform, opacity' }}
+            className="font-mono text-[10px] md:text-[11px] uppercase tracking-[0.16em] mb-4 text-zinc-400"
+            style={{ willChange: 'transform, opacity' }}
           >
             —
           </p>
           <h3
             ref={titleRef}
-            className="text-2xl md:text-4xl lg:text-5xl font-black uppercase tracking-tighter leading-[0.95] mb-4"
+            className="text-3xl md:text-5xl lg:text-6xl font-semibold uppercase tracking-[-0.035em] leading-[0.95] mb-5 text-balance"
             style={{ willChange: 'transform, opacity' }}
           >
             —
           </h3>
           <p
             ref={descRef}
-            className="text-sm md:text-base text-zinc-300 mb-6 max-w-2xl leading-relaxed"
+            className="text-sm md:text-base text-zinc-300 mb-7 max-w-[60ch] leading-relaxed line-clamp-4"
             style={{ willChange: 'transform, opacity' }}
           >
             —
           </p>
           <div
             ref={ctaRef}
-            className="flex flex-wrap items-center gap-4"
+            className="flex flex-wrap items-center gap-x-7 gap-y-4"
             style={{ willChange: 'transform, opacity' }}
           >
             {/* CTA is populated per slide via carousel data; we render both link types */}
             {slides.map((s, i) => (
               <div key={s.id} className={i === active ? 'contents' : 'hidden'}>
                 {s.ctaExternal ? (
-                  <a
-                    href={s.ctaHref}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="group/cta inline-flex items-center gap-2 px-5 py-2.5 border border-white/30 font-mono text-[10px] uppercase tracking-widest font-bold hover:bg-white hover:text-black transition-all duration-300"
-                  >
+                  <a href={s.ctaHref} target="_blank" rel="noopener noreferrer" className={PRIMARY_CTA}>
                     {s.ctaLabel}
-                    <ExternalLink className="w-3 h-3 transition-transform group-hover/cta:translate-x-0.5 group-hover/cta:-translate-y-0.5" />
+                    <span className={CTA_ICON}>
+                      <ArrowUpRight className="h-4 w-4 transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover/cta:rotate-45" />
+                    </span>
                   </a>
                 ) : (
-                  <Link
-                    href={s.ctaHref}
-                    className="group/cta inline-flex items-center gap-2 px-5 py-2.5 font-mono text-[10px] uppercase tracking-widest font-black transition-all duration-300 hover:brightness-125"
-                    style={{ backgroundColor: s.accent, color: '#000' }}
-                  >
+                  <Link href={s.ctaHref} className={PRIMARY_CTA}>
                     {s.ctaLabel}
-                    <ChevronRight className="w-3 h-3 transition-transform group-hover/cta:translate-x-1" />
+                    <span className={CTA_ICON}>
+                      <ArrowRight className="h-4 w-4 transition-transform duration-300 group-hover/cta:translate-x-0.5" />
+                    </span>
                   </Link>
                 )}
                 {s.secondaryHref && (
-                  <Link
-                    href={s.secondaryHref}
-                    className="font-mono text-[9px] text-zinc-500 hover:text-white uppercase tracking-widest transition-colors"
-                  >
-                    {s.secondaryLabel} →
+                  <Link href={s.secondaryHref} className={SECONDARY_CTA}>
+                    <span className="relative after:absolute after:-bottom-0.5 after:left-0 after:h-px after:w-full after:origin-right after:scale-x-0 after:bg-current after:transition-transform after:duration-500 after:ease-[cubic-bezier(0.16,1,0.3,1)] group-hover/sec:after:origin-left group-hover/sec:after:scale-x-100">
+                      {s.secondaryLabel}
+                    </span>
+                    <ArrowRight className="h-3.5 w-3.5 transition-transform duration-300 group-hover/sec:translate-x-1" />
                   </Link>
                 )}
               </div>
@@ -424,7 +427,7 @@ export function buildCarouselSlides(
     id: 'launch',
     index: '[02]',
     label: 'Next Primary Objective',
-    accent: '#18BBF7',
+    accent: '#FF6B35',
     imageSrc: launch?.image?.image_url,
     imageAlt: launch?.name || 'Upcoming launch',
     metaLine: `${launch?.launch_service_provider?.name || 'Unknown Provider'} / ${launch?.pad?.location?.name || 'Unknown Pad'}`,

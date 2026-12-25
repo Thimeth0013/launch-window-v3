@@ -4,6 +4,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/dist/ScrollTrigger';
 import { useGSAP } from '@gsap/react';
+import Lenis from 'lenis';
+import 'lenis/dist/lenis.css';
 import Link from 'next/link';
 import {
   ChevronRight,
@@ -108,24 +110,20 @@ function TelemetryRow({
   accent?: 'emerald' | 'cyan';
   scrambleDelay?: number;
 }) {
-  const valueClass =
-    accent === 'emerald'
-      ? 'text-emerald-400'
-      : accent === 'cyan'
-        ? 'text-[#00E5FF]'
-        : 'text-white';
+  const valueClass = accent ? 'text-[#FF6B35]' : 'text-white';
   return (
-    <div data-hero-telemetry-row className="will-change-transform">
-      <div className="flex items-baseline justify-between gap-3">
-        <span className="text-[9px] text-zinc-500 uppercase tracking-[0.4em] font-mono">
-          {label}
-        </span>
-        <span className={`text-[11px] font-black uppercase tracking-widest tabular-nums font-mono ${valueClass}`}>
-          <ScrambledText text={value} delay={scrambleDelay} duration={900} />
-        </span>
-      </div>
+    // Two fixed columns: every value starts on the same left edge, and a long
+    // one (launch names, provider names) wraps under itself instead of being
+    // cut off or ragged against a right-aligned edge.
+    <div data-hero-telemetry-row className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-baseline gap-x-4 will-change-transform">
+      <span className="text-[10px] text-zinc-500 uppercase tracking-[0.2em] font-mono">
+        {label}
+      </span>
+      <span className={`text-[11px] leading-[1.6] font-medium uppercase tracking-[0.12em] tabular-nums font-mono wrap-break-word text-pretty ${valueClass}`}>
+        <ScrambledText text={value} delay={scrambleDelay} duration={900} />
+      </span>
       {detail && (
-        <p className="text-[9px] text-zinc-600 uppercase tracking-widest mt-1 truncate font-mono">
+        <p className="col-start-2 text-[10px] text-zinc-600 uppercase tracking-[0.12em] mt-1 font-mono wrap-break-word">
           <ScrambledText text={detail} delay={scrambleDelay + 100} duration={700} />
         </p>
       )}
@@ -140,6 +138,22 @@ function TelemetryRow({
 export default function LandingClientView({ apod, launch, article }: LandingClientViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
 
+  // Smooth, inertial scrolling on this page, driven by GSAP's ticker so the
+  // pinned ScrollTriggers stay in step. Touch keeps native scrolling;
+  // reduced-motion users get plain scrolling.
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const lenis = new Lenis({ duration: 1.1, easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)) });
+    lenis.on('scroll', ScrollTrigger.update);
+    const raf = (time: number) => lenis.raf(time * 1000);
+    gsap.ticker.add(raf);
+    gsap.ticker.lagSmoothing(0);
+    return () => {
+      gsap.ticker.remove(raf);
+      gsap.ticker.lagSmoothing(500, 33);
+      lenis.destroy();
+    };
+  }, []);
 
   const dynamicSentences = [
     'Track Global Orbital Launches',
@@ -152,23 +166,23 @@ export default function LandingClientView({ apod, launch, article }: LandingClie
   const dynamicDescriptions = [
     <>
       A mission-control terminal for global spaceflight. Track launches worldwide, monitor countdowns, and read orbital intel — sourced live from{' '}
-      <span className="text-white font-mono text-sm tracking-widest">LAUNCH LIBRARY 2</span>.
+      <span className="text-white font-mono text-[13px] tracking-[0.08em]">LAUNCH LIBRARY 2</span>.
     </>,
     <>
       Stay informed with a curated feed of the latest spaceflight news and dispatches from trusted aerospace publications via the{' '}
-      <span className="text-white font-mono text-sm tracking-widest">SPACE FLIGHT NEWS API</span>.
+      <span className="text-white font-mono text-[13px] tracking-[0.08em]">SPACE FLIGHT NEWS API</span>.
     </>,
     <>
       Dedicated telemetry for SpaceX's Starship program. Monitor vehicle statuses, historical test flights, and program milestones direct from Boca Chica — powered by{' '}
-      <span className="text-white font-mono text-sm tracking-widest">LAUNCH LIBRARY 2</span>.
+      <span className="text-white font-mono text-[13px] tracking-[0.08em]">LAUNCH LIBRARY 2</span>.
     </>,
     <>
       Live XYZ positions of satellites — a wireframe orbital grid. Project orbital paths, calculate pass predictions, and monitor real-time telemetry from active constellations in LEO via the{' '}
-      <span className="text-white font-mono text-sm tracking-widest">N2YO</span> API.
+      <span className="text-white font-mono text-[13px] tracking-[0.08em]">N2YO</span> API.
     </>,
     <>
       Comprehensive mission telemetry and live data feeds for ongoing orbital operations, webcasts via{' '}
-      <span className="text-white font-mono text-sm tracking-widest">YOUTUBE</span>, and mission control streams across the globe.
+      <span className="text-white font-mono text-[13px] tracking-[0.08em]">YOUTUBE</span>, and mission control streams across the globe.
     </>,
   ];
 
@@ -232,8 +246,8 @@ export default function LandingClientView({ apod, launch, article }: LandingClie
           y: 16,
           scale: 0.95,
           stagger: 0.1,
-          duration: 0.7,
-          ease: 'back.out(1.4)',
+          duration: 0.9,
+          ease: 'expo.out',
           immediateRender: true,
         }, '-=0.6')
         .from('[data-hero-telemetry-row]', {
@@ -282,32 +296,6 @@ export default function LandingClientView({ apod, launch, article }: LandingClie
             .to({}, { duration: 5.6 });
         });
       }
-
-      /* ═══════════════════════════════════════════════════════════════
-         2. HERO — continuous ambient animations
-      ═══════════════════════════════════════════════════════════════ */
-
-      gsap.to('[data-hero-badge]', {
-        y: -6, duration: 2.6, ease: 'sine.inOut', yoyo: true, repeat: -1, delay: 1.2,
-      });
-
-      gsap.to('[data-line-draw]:first-of-type', {
-        opacity: 0.6,
-        duration: 2.2,
-        ease: 'sine.inOut',
-        yoyo: true,
-        repeat: -1,
-        delay: 2,
-      });
-
-      gsap.to('[data-hero-cta]', {
-        scale: 1.018,
-        duration: 2.8,
-        ease: 'sine.inOut',
-        yoyo: true,
-        repeat: -1,
-        delay: 3,
-      });
 
       /* ═══════════════════════════════════════════════════════════════
          3. HERO — scroll-driven parallax
@@ -449,10 +437,10 @@ export default function LandingClientView({ apod, launch, article }: LandingClie
           const rect = mag.getBoundingClientRect();
           const x = e.clientX - rect.left - rect.width / 2;
           const y = e.clientY - rect.top - rect.height / 2;
-          gsap.to(mag, { x: x * 0.25, y: y * 0.45, duration: 0.4, ease: 'power2.out', overwrite: 'auto' });
+          gsap.to(mag, { x: x * 0.2, y: y * 0.3, duration: 0.6, ease: 'power3.out', overwrite: 'auto' });
         });
         const onLeave = contextSafe(() => {
-          gsap.to(mag, { x: 0, y: 0, duration: 0.7, ease: 'elastic.out(1, 0.55)', overwrite: 'auto' });
+          gsap.to(mag, { x: 0, y: 0, duration: 0.8, ease: 'expo.out', overwrite: 'auto' });
         });
         mag.addEventListener('mousemove', onMove);
         mag.addEventListener('mouseleave', onLeave);
@@ -492,7 +480,7 @@ export default function LandingClientView({ apod, launch, article }: LandingClie
         y: -30,
         rotate: -90,
         duration: 1.1,
-        ease: 'back.out(1.8)',
+        ease: 'expo.out',
         scrollTrigger: { trigger: '[data-earth-section]', start: 'top 68%' },
       });
 
@@ -508,10 +496,9 @@ export default function LandingClientView({ apod, launch, article }: LandingClie
       gsap.from('[data-earth-headline] [data-hero-char]', {
         opacity: 0,
         y: 60,
-        rotate: 6,
         stagger: { each: 0.018, from: 'start' },
-        duration: 0.75,
-        ease: 'power3.out',
+        duration: 1.1,
+        ease: 'expo.out',
         scrollTrigger: { trigger: '[data-earth-section]', start: 'top 65%' },
       });
 
@@ -534,19 +521,17 @@ export default function LandingClientView({ apod, launch, article }: LandingClie
       gsap.from('[data-earth-stat]', {
         opacity: 0,
         y: 24,
-        scale: 0.9,
         stagger: 0.1,
-        duration: 0.7,
-        ease: 'back.out(1.4)',
+        duration: 1,
+        ease: 'expo.out',
         scrollTrigger: { trigger: '[data-earth-section]', start: 'top 58%' },
       });
 
       gsap.from('[data-earth-cta]', {
         opacity: 0,
         y: 30,
-        scale: 0.88,
-        duration: 0.8,
-        ease: 'back.out(2)',
+        duration: 1,
+        ease: 'expo.out',
         scrollTrigger: { trigger: '[data-earth-section]', start: 'top 55%' },
       });
 
@@ -607,7 +592,7 @@ export default function LandingClientView({ apod, launch, article }: LandingClie
         >
           <div className="w-full max-w-[1700px] mx-auto grid grid-cols-12 gap-x-6 lg:gap-x-12">
             <div className="col-span-12 lg:col-span-8 xl:col-span-8">
-              <h1 className="grid items-center font-display font-bold uppercase tracking-normal mb-2 overflow-hidden py-2 md:py-4 max-w-[90%] md:max-w-[85%] lg:max-w-[90%] xl:max-w-[80%]">
+              <h1 className="grid items-center font-display font-semibold uppercase tracking-[-0.035em] leading-[0.95] mb-2 overflow-hidden py-2 md:py-4 max-w-[90%] md:max-w-[85%] lg:max-w-[90%] xl:max-w-[80%]">
                 {dynamicSentences.map((s, i) => (
                   <span
                     key={i}
@@ -623,7 +608,7 @@ export default function LandingClientView({ apod, launch, article }: LandingClie
 
               <div
                 data-line-draw
-                className="h-px w-28 bg-[#FF5500] origin-left mb-6 md:mb-8 shadow-[0_0_12px_rgba(255,85,0,0.65)]"
+                className="h-px w-20 bg-[#FF6B35] origin-left mb-6 md:mb-8"
               />
 
               <div className="grid items-start mb-4 md:mb-8 relative overflow-hidden py-1">
@@ -631,7 +616,7 @@ export default function LandingClientView({ apod, launch, article }: LandingClie
                   <p
                     key={i}
                     data-dynamic-desc
-                    className="col-start-1 row-start-1 w-full text-base md:text-lg max-w-2xl text-[#9CA3AF] leading-relaxed will-change-transform"
+                    className="col-start-1 row-start-1 w-full text-base md:text-lg max-w-[56ch] text-zinc-400 leading-relaxed will-change-transform"
                   >
                     {desc}
                   </p>
@@ -643,20 +628,22 @@ export default function LandingClientView({ apod, launch, article }: LandingClie
                   href="/launches"
                   data-hero-cta
                   data-magnetic
-                  className="group inline-flex items-center gap-3 px-7 md:px-8 py-4 bg-white text-black font-mono text-sm uppercase tracking-[0.25em] font-black transition-colors hover:bg-[#FF5500] hover:text-white will-change-transform"
+                  className="group inline-flex items-center gap-4 rounded-full bg-white py-2 pl-6 pr-2 text-[15px] font-medium text-black transition-colors duration-300 hover:bg-[#FF6B35] will-change-transform"
                 >
                   Explore Launches
-                  <ChevronRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
+                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-black text-white">
+                    <ChevronRight className="w-4 h-4 transition-transform duration-300 group-hover:translate-x-0.5" />
+                  </span>
                 </Link>
               </div>
             </div>
 
             <aside className="hidden lg:flex col-span-12 lg:col-span-4 xl:col-span-4 flex-col gap-5 self-end pb-2 border-l border-white/10 pl-6">
-              <div className="flex items-center gap-3 font-mono text-[10px] uppercase tracking-[0.4em]">
-                <span className="text-[#00E5FF] font-black">Telemetry</span>
+              <div className="flex items-center gap-3 font-mono text-[10px] uppercase tracking-[0.2em]">
+                <span className="text-[#FF6B35] font-medium">Telemetry</span>
                 <div
                   data-line-draw
-                  className="h-px flex-1 bg-[#00E5FF]/50 origin-left shadow-[0_0_10px_rgba(0,229,255,0.5)]"
+                  className="h-px flex-1 bg-[#FF6B35]/40 origin-left"
                 />
               </div>
 
@@ -664,7 +651,7 @@ export default function LandingClientView({ apod, launch, article }: LandingClie
                 {(launch?.name) && (
                   <TelemetryRow
                     label="Upcoming"
-                    value={(launch.name || '').slice(0, 36).toUpperCase()}
+                    value={(launch.name || '').toUpperCase()}
                     scrambleDelay={1800}
                   />
                 )}
@@ -682,7 +669,7 @@ export default function LandingClientView({ apod, launch, article }: LandingClie
                 })()}
               </div>
 
-              <div className="flex items-center gap-3 mt-1 font-mono text-[8px] uppercase tracking-[0.4em] text-zinc-700">
+              <div className="flex items-center gap-3 mt-1 font-mono text-[9px] uppercase tracking-[0.2em] text-zinc-700">
                 <span>End of feed</span>
                 <div data-line-draw className="h-px flex-1 bg-white/5 origin-left" />
               </div>
@@ -695,12 +682,12 @@ export default function LandingClientView({ apod, launch, article }: LandingClie
           onClick={() => window.scrollTo({ top: window.innerHeight - 64, behavior: 'smooth' })}
           className="absolute bottom-8 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center group cursor-pointer will-change-transform"
         >
-          <span className="font-mono text-[8px] uppercase tracking-[0.4em] text-[#FF5500] opacity-0 -translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-300 pointer-events-none mb-3">
+          <span className="font-mono text-[9px] uppercase tracking-[0.2em] text-[#FF6B35] opacity-0 -translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-300 pointer-events-none mb-3">
             Scroll Down
           </span>
           <div className="w-8 h-12 flex items-center justify-center">
             <div
-              className="w-px h-full bg-[linear-gradient(to_bottom,transparent_0%,rgba(255,85,0,0.6)_50%,transparent_100%)]"
+              className="w-px h-full bg-[linear-gradient(to_bottom,transparent_0%,rgba(255,107,53,0.6)_50%,transparent_100%)]"
               style={{ animation: 'hero-scroll-cue 2.4s ease-in-out infinite' }}
             />
           </div>
@@ -744,19 +731,19 @@ export default function LandingClientView({ apod, launch, article }: LandingClie
         <div className="relative z-30 w-full text-center pt-12 md:pt-20 px-6 pointer-events-none">
           <div
             data-capabilities-tag
-            className="font-mono text-[10px] text-[#FF6B35] uppercase tracking-[0.5em] mb-2 will-change-transform"
+            className="font-mono text-[10px] text-[#FF6B35] uppercase tracking-[0.2em] mb-3 will-change-transform"
           >
             [Capabilities]
           </div>
           <h2
             data-capabilities-headline
-            className="text-3xl md:text-4xl font-black uppercase tracking-normal mb-2 text-white will-change-transform"
+            className="text-3xl md:text-5xl font-semibold uppercase tracking-[-0.03em] mb-3 text-white will-change-transform"
           >
             Mission Capabilities
           </h2>
           <p
             data-capabilities-sub
-            className="font-mono text-[12px] text-zinc-500 uppercase tracking-widest will-change-transform max-w-xl mx-auto"
+            className="font-mono text-[11px] text-zinc-500 uppercase tracking-[0.14em] will-change-transform max-w-xl mx-auto"
           >
             Comprehensive telemetry for orbital operations
           </p>
@@ -771,7 +758,7 @@ export default function LandingClientView({ apod, launch, article }: LandingClie
             href: '/launches',
           },
           {
-            accent: '#18BBF7',
+            accent: '#FF6B35',
             number: '02',
             title: 'Starship Hub',
             kicker: ['SPACEX', 'BOCA CHICA', 'TEST FLIGHT'],
@@ -787,7 +774,7 @@ export default function LandingClientView({ apod, launch, article }: LandingClie
             href: '/articles',
           },
           {
-            accent: '#18BBF7',
+            accent: '#FF6B35',
             number: '04',
             title: 'Satellite Tracker',
             kicker: ['N2YO', 'TELEMETRY', 'LEO'],
@@ -798,7 +785,7 @@ export default function LandingClientView({ apod, launch, article }: LandingClie
           <div
             key={i}
             data-capability-card={i}
-            className="absolute left-1/2 w-[calc(100%-2rem)] md:w-[calc(100%-4rem)] max-w-5xl h-[65vh] min-h-[400px] max-h-[38rem] bg-[#050505] border border-white/20 overflow-hidden shadow-[0_12px_40px_rgba(0,0,0,0.9)] rounded-none group"
+            className="absolute left-1/2 w-[calc(100%-2rem)] md:w-[calc(100%-4rem)] max-w-5xl h-[65vh] min-h-[400px] max-h-[38rem] bg-[#050505] border border-white/10 overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.8)] rounded-none group"
             style={{
               top: `calc(28vh + ${i * 12}px)`,
               zIndex: 20 + i,
@@ -835,7 +822,7 @@ export default function LandingClientView({ apod, launch, article }: LandingClie
             <div className="relative z-10 flex h-full flex-col justify-center px-6 md:px-12 lg:px-20 w-full max-w-[900px]">
 
               {/* Kicker / Breadcrumbs */}
-              <div className="font-mono text-[9px] md:text-[10px] tracking-[0.25em] uppercase mb-4 md:mb-6 flex flex-wrap gap-2 md:gap-3" style={{ color: feat.accent }}>
+              <div className="font-mono text-[10px] tracking-[0.16em] uppercase mb-4 md:mb-6 flex flex-wrap gap-2 md:gap-3" style={{ color: feat.accent }}>
                 <span>{feat.kicker[0]}</span>
                 <span className="text-zinc-600">/</span>
                 <span>{feat.kicker[1]}</span>
@@ -844,12 +831,12 @@ export default function LandingClientView({ apod, launch, article }: LandingClie
               </div>
 
               {/* Massive Title */}
-              <h3 className="text-2xl md:text-4xl lg:text-5xl font-black text-white uppercase tracking-tighter leading-[0.95] max-w-2xl mb-6 md:mb-8">
+              <h3 className="text-3xl md:text-5xl lg:text-6xl font-semibold text-white uppercase tracking-[-0.035em] leading-[0.95] max-w-2xl mb-6 md:mb-8">
                 {feat.title}
               </h3>
 
               {/* Body Copy */}
-              <p className="max-w-xl text-sm md:text-base leading-[1.8] text-zinc-300 font-medium md:text-left drop-shadow-md">
+              <p className="max-w-[58ch] text-sm md:text-base leading-[1.75] text-zinc-300 md:text-left drop-shadow-md">
                 {feat.copy}
               </p>
 
@@ -879,19 +866,19 @@ export default function LandingClientView({ apod, launch, article }: LandingClie
         <div className="relative z-10 max-w-4xl mx-auto flex flex-col items-center justify-center text-center mt-12 mb-8">
           <h2
             data-earth-headline
-            className="text-4xl md:text-6xl font-black uppercase tracking-normal mb-6"
+            className="text-4xl md:text-7xl font-semibold uppercase tracking-[-0.035em] mb-6"
           >
             <SplitChars text="Prepare for Liftoff" />
           </h2>
 
           <div
             data-earth-headline-rule
-            className="h-px w-32 bg-[#18BBF7]/50 mx-auto mb-10 origin-center will-change-transform"
+            className="h-px w-20 bg-[#FF6B35] mx-auto mb-10 origin-center will-change-transform"
           />
 
           <p
             data-earth-copy
-            className="text-xl text-zinc-300 font-light mb-12 max-w-2xl mx-auto will-change-transform leading-relaxed"
+            className="text-lg md:text-xl text-zinc-300 mb-12 max-w-[52ch] mx-auto will-change-transform leading-relaxed"
           >
             Stay ahead of the curve with our comprehensive launch tracking terminal engineered for aerospace enthusiasts around the world.
           </p>
@@ -900,7 +887,7 @@ export default function LandingClientView({ apod, launch, article }: LandingClie
             href="/launches"
             data-earth-cta
             data-magnetic
-            className="inline-flex items-center justify-center gap-3 px-10 py-5 bg-white text-black font-mono text-sm uppercase tracking-widest font-black transition-colors hover:bg-[#18BBF7] will-change-transform"
+            className="inline-flex items-center justify-center gap-3 rounded-full px-9 py-4 bg-white text-black text-[15px] font-medium transition-colors duration-300 hover:bg-[#FF6B35] will-change-transform"
           >
             Access Terminal
           </Link>
