@@ -1,7 +1,8 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useSyncExternalStore, type ElementType } from 'react';
 import { Drawer } from '@base-ui/react/drawer';
+import { Dialog } from '@base-ui/react/dialog';
 import { ChevronRight, X } from 'lucide-react';
 import type { StarshipVehicle, StarshipOrbiter } from '@/app/lib/services/starshipService';
 import OptimizedImage from '@/components/ui/OptimizedImage';
@@ -13,7 +14,7 @@ const PAGE_SIZE = 12;
 
 const ACCENT: Record<FleetKind, string> = {
   booster: 'text-[#FF6B35]',
-  ship: 'text-[#18BBF7]',
+  ship: 'text-[#FF6B35]',
 };
 
 const TONE_PILL: Record<Tone, string> = {
@@ -112,9 +113,9 @@ export default function StarshipFleet({
           <button
             type="button"
             onClick={() => setVisible((v) => v + PAGE_SIZE)}
-            className="w-full md:w-auto border border-white/20 text-white px-6 py-3 font-mono text-xs uppercase tracking-widest hover:border-white/50 active:border-white/50 transition-colors"
+            className="w-full rounded-full border border-white/20 px-6 py-3 text-sm font-medium text-white transition-colors duration-300 hover:bg-white hover:text-black md:w-auto"
           >
-            Load More
+            Load more
             <span className="ml-2 text-zinc-500 tabular-nums">
               {Math.min(visible, items.length)}/{items.length}
             </span>
@@ -155,15 +156,15 @@ function FleetRow({ detail, onOpen }: { detail: FleetDetail; onOpen: () => void 
         )}
         {detail.inSpace && (
           <span className="absolute top-1 left-1 flex h-2 w-2">
-            <span className="absolute inline-flex h-full w-full rounded-full bg-[#18BBF7] opacity-75 animate-ping" />
-            <span className="relative inline-flex h-2 w-2 rounded-full bg-[#18BBF7]" />
+            <span className="absolute inline-flex h-full w-full rounded-full bg-[#FF6B35] opacity-75 animate-ping" />
+            <span className="relative inline-flex h-2 w-2 rounded-full bg-[#FF6B35]" />
           </span>
         )}
       </span>
 
       <span className="min-w-0 flex-1">
         <span className="block truncate font-mono text-[9px] uppercase tracking-[0.2em]">
-          <span className={`${ACCENT[detail.kind]} font-black`}>{detail.inSpace ? 'In Space' : detail.config}</span>
+          <span className={`${ACCENT[detail.kind]} font-semibold`}>{detail.inSpace ? 'In Space' : detail.config}</span>
           {detail.status && (
             <>
               <span className="text-zinc-700"> / </span>
@@ -171,7 +172,7 @@ function FleetRow({ detail, onOpen }: { detail: FleetDetail; onOpen: () => void 
             </>
           )}
         </span>
-        <span className="mt-0.5 block truncate text-lg font-black uppercase tracking-tight leading-tight">
+        <span className="mt-0.5 block truncate text-lg font-semibold uppercase tracking-tight leading-tight">
           {detail.name}
         </span>
         <span className="block truncate font-mono text-[10px] uppercase tracking-widest text-zinc-500">
@@ -188,17 +189,31 @@ function FleetRow({ detail, onOpen }: { detail: FleetDetail; onOpen: () => void 
 /* Detail sheet                                                        */
 /* ------------------------------------------------------------------ */
 
-function FleetDetailSheet({
-  detail,
-  open,
-  onOpenChange,
-  onClosed,
-}: {
+type SheetProps = {
   detail: FleetDetail | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onClosed: () => void;
-}) {
+};
+
+const DESKTOP_QUERY = '(min-width: 768px)';
+const subscribeDesktop = (cb: () => void) => {
+  const mq = window.matchMedia(DESKTOP_QUERY);
+  mq.addEventListener('change', cb);
+  return () => mq.removeEventListener('change', cb);
+};
+
+/** Phones: a swipeable bottom sheet. md+: a centred dialog. Same content in both. */
+function FleetDetailSheet(props: SheetProps) {
+  const desktop = useSyncExternalStore(
+    subscribeDesktop,
+    () => window.matchMedia(DESKTOP_QUERY).matches,
+    () => false
+  );
+  return desktop ? <FleetDetailDialog {...props} /> : <FleetDetailDrawer {...props} />;
+}
+
+function FleetDetailDrawer({ detail, open, onOpenChange, onClosed }: SheetProps) {
   return (
     <Drawer.Root
       open={open && detail !== null}
@@ -208,8 +223,33 @@ function FleetDetailSheet({
       <Drawer.Portal>
         <Drawer.Backdrop className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm opacity-[calc(1-var(--drawer-swipe-progress,0))] transition-opacity duration-300 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0 data-[swiping]:duration-0" />
         <Drawer.Viewport className="fixed inset-0 z-50 flex items-end justify-center">
-          <Drawer.Popup className="relative flex w-full max-h-[92dvh] flex-col bg-[#0a0a0a] text-white border-t border-white/10 shadow-[0_-20px_60px_rgba(0,0,0,0.6)] outline-none md:max-w-2xl md:border-x [transform:translateY(var(--drawer-swipe-movement-y,0px))] transition-transform duration-[450ms] ease-[cubic-bezier(0.32,0.72,0,1)] data-[swiping]:transition-none data-[starting-style]:[transform:translateY(100%)] data-[ending-style]:[transform:translateY(100%)] data-[ending-style]:duration-300">
-            {detail && <SheetBody detail={detail} />}
+          <Drawer.Popup className="relative flex w-full max-h-[92dvh] flex-col bg-[#0a0a0a] text-white border-t border-white/10 shadow-[0_-20px_60px_rgba(0,0,0,0.6)] outline-none [transform:translateY(var(--drawer-swipe-movement-y,0px))] transition-transform duration-[450ms] ease-[cubic-bezier(0.32,0.72,0,1)] data-[swiping]:transition-none data-[starting-style]:[transform:translateY(100%)] data-[ending-style]:[transform:translateY(100%)] data-[ending-style]:duration-300">
+            {detail && (
+              <>
+                {/* Grab handle — the whole sheet is swipeable, this just says so */}
+                <div className="flex shrink-0 justify-center pt-3 pb-3" aria-hidden>
+                  <span className="h-1 w-10 rounded-full bg-white/25" />
+                </div>
+                <Drawer.Close aria-label="Close" className={CLOSE_BUTTON}>
+                  <X className="h-4 w-4" />
+                </Drawer.Close>
+                <Drawer.Content className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))]">
+                  {detail.imageUrl ? (
+                    <div className="relative mx-4 aspect-video overflow-hidden border border-white/5 bg-white/3">
+                      <DetailImage detail={detail} />
+                    </div>
+                  ) : (
+                    <div className="mx-5 flex flex-wrap items-center justify-between gap-2 pr-12">
+                      <SheetConfigBadge detail={detail} />
+                      <SheetStatusBadge detail={detail} />
+                    </div>
+                  )}
+                  <div className="px-5 pt-5">
+                    <DetailText detail={detail} Title={Drawer.Title} Description={Drawer.Description} />
+                  </div>
+                </Drawer.Content>
+              </>
+            )}
           </Drawer.Popup>
         </Drawer.Viewport>
       </Drawer.Portal>
@@ -217,59 +257,81 @@ function FleetDetailSheet({
   );
 }
 
-function SheetBody({ detail }: { detail: FleetDetail }) {
+function FleetDetailDialog({ detail, open, onOpenChange, onClosed }: SheetProps) {
+  return (
+    <Dialog.Root
+      open={open && detail !== null}
+      onOpenChange={onOpenChange}
+      onOpenChangeComplete={(isOpen) => { if (!isOpen) onClosed(); }}
+    >
+      <Dialog.Portal>
+        <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm transition-opacity duration-300 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0" />
+        <Dialog.Popup
+          className={`fixed left-1/2 top-1/2 z-50 grid max-h-[min(44rem,88dvh)] w-[min(64rem,calc(100vw-4rem))] -translate-x-1/2 -translate-y-1/2 overflow-hidden border border-white/10 bg-[#0a0a0a] text-white shadow-[0_40px_120px_rgba(0,0,0,0.7)] outline-none transition-[opacity,scale] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] data-[starting-style]:scale-[0.96] data-[starting-style]:opacity-0 data-[ending-style]:scale-[0.98] data-[ending-style]:opacity-0 ${
+            detail?.imageUrl ? 'grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]' : 'max-w-2xl grid-cols-1'
+          }`}
+        >
+          {detail && (
+            <>
+              {detail.imageUrl && (
+                <div className="relative min-h-[24rem] bg-white/3">
+                  <DetailImage detail={detail} />
+                </div>
+              )}
+              <div className="flex min-h-0 flex-col overflow-y-auto overscroll-contain p-8">
+                {!detail.imageUrl && (
+                  <div className="mb-5 flex flex-wrap items-center gap-2 pr-12">
+                    <SheetConfigBadge detail={detail} />
+                    <SheetStatusBadge detail={detail} />
+                  </div>
+                )}
+                <DetailText detail={detail} Title={Dialog.Title} Description={Dialog.Description} />
+              </div>
+              <Dialog.Close aria-label="Close" className={CLOSE_BUTTON}>
+                <X className="h-4 w-4" />
+              </Dialog.Close>
+            </>
+          )}
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+const CLOSE_BUTTON =
+  'absolute top-3 right-3 z-10 flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-black/60 text-zinc-300 backdrop-blur transition-colors hover:border-white/40 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF6B35]';
+
+function DetailImage({ detail }: { detail: FleetDetail }) {
   return (
     <>
-      {/* Grab handle — the whole sheet is swipeable, this just says so */}
-      <div className="flex shrink-0 justify-center pt-3 pb-3" aria-hidden>
-        <span className="h-1 w-10 rounded-full bg-white/25" />
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={detail.imageUrl} alt={detail.name} className="absolute inset-0 h-full w-full object-cover" />
+      <div className="absolute inset-0 bg-linear-to-t from-black/80 via-transparent to-transparent" />
+      {/* Version + status on the bottom corners (top-right belongs to the close button) */}
+      <div className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 p-3">
+        <SheetConfigBadge detail={detail} />
+        <SheetStatusBadge detail={detail} />
       </div>
+    </>
+  );
+}
 
-      <Drawer.Close
-        aria-label="Close"
-        className="absolute top-3 right-3 z-10 flex h-10 w-10 items-center justify-center border border-white/10 bg-black/60 backdrop-blur text-zinc-300 hover:text-white hover:border-white/30 transition-colors"
-      >
-        <X className="h-4 w-4" />
-      </Drawer.Close>
-
-      <Drawer.Content className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))]">
-        {detail.imageUrl ? (
-          <div className="relative mx-4 aspect-video overflow-hidden border border-white/5 bg-white/3 md:mx-6">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={detail.imageUrl} alt={detail.name} className="h-full w-full object-cover" />
-            <div className="absolute inset-0 bg-linear-to-t from-black/80 via-transparent to-transparent" />
-            {/* Version + status on the bottom corners (top-right belongs to the close button) */}
-            <div className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 p-3">
-              <SheetConfigBadge detail={detail} />
-              <SheetStatusBadge detail={detail} />
-            </div>
+/** Title, description and stats; Title/Description are the drawer's or the dialog's parts (for labelling). */
+function DetailText({ detail, Title, Description }: { detail: FleetDetail; Title: ElementType; Description: ElementType }) {
+  return (
+    <>
+      <Title className="pr-12 text-3xl font-semibold uppercase leading-none tracking-[-0.03em] md:text-4xl">{detail.name}</Title>
+      <Description className="mt-4 whitespace-pre-line text-sm leading-relaxed text-zinc-300">
+        {detail.description || 'No additional details on file.'}
+      </Description>
+      <dl className="mt-6 grid grid-cols-2 border-t border-l border-white/10 sm:grid-cols-3">
+        {detail.stats.filter((s) => s.value !== '—').map((s) => (
+          <div key={s.label} className="border-r border-b border-white/10 p-3">
+            <dd className="font-mono text-base font-semibold tabular-nums text-white wrap-break-word">{s.value}</dd>
+            <dt className="mt-0.5 font-mono text-[10px] uppercase tracking-[0.12em] text-zinc-500">{s.label}</dt>
           </div>
-        ) : (
-          <div className="mx-5 flex flex-wrap items-center justify-between gap-2 pr-12 md:mx-8">
-            <SheetConfigBadge detail={detail} />
-            <SheetStatusBadge detail={detail} />
-          </div>
-        )}
-
-        <div className="px-5 pt-5 md:px-8">
-          <Drawer.Title className="pr-12 text-3xl font-black uppercase tracking-tight leading-none md:text-4xl">
-            {detail.name}
-          </Drawer.Title>
-
-          <Drawer.Description className="mt-4 whitespace-pre-line text-sm leading-relaxed text-zinc-300">
-            {detail.description || 'No additional details on file.'}
-          </Drawer.Description>
-
-          <dl className="mt-6 grid grid-cols-2 border-t border-l border-white/10 sm:grid-cols-3">
-            {detail.stats.filter((s) => s.value !== '—').map((s) => (
-              <div key={s.label} className="border-r border-b border-white/10 p-3">
-                <dd className="font-mono text-base font-black tabular-nums text-white wrap-break-word">{s.value}</dd>
-                <dt className="mt-0.5 font-mono text-[9px] uppercase tracking-widest text-zinc-500">{s.label}</dt>
-              </div>
-            ))}
-          </dl>
-        </div>
-      </Drawer.Content>
+        ))}
+      </dl>
     </>
   );
 }
@@ -277,14 +339,14 @@ function SheetBody({ detail }: { detail: FleetDetail }) {
 function SheetConfigBadge({ detail }: { detail: FleetDetail }) {
   if (detail.inSpace) {
     return (
-      <span className="flex items-center gap-1.5 bg-[#18BBF7] px-2 py-1 font-mono text-[9px] font-black uppercase tracking-[0.25em] text-black">
+      <span className="flex items-center gap-1.5 bg-[#FF6B35] px-2 py-1 font-mono text-[9px] font-semibold uppercase tracking-[0.18em] text-black">
         <span className="h-1.5 w-1.5 rounded-full bg-black animate-ping" />
         In Space · {detail.config}
       </span>
     );
   }
   return (
-    <span className={`bg-black/60 backdrop-blur px-2 py-1 border border-white/10 font-mono text-[9px] font-black uppercase tracking-[0.25em] ${ACCENT[detail.kind]}`}>
+    <span className={`bg-black/60 backdrop-blur px-2 py-1 border border-white/10 font-mono text-[9px] font-semibold uppercase tracking-[0.18em] ${ACCENT[detail.kind]}`}>
       {detail.config}
     </span>
   );
@@ -326,7 +388,7 @@ function VehicleCard({ vehicle, onOpen }: { vehicle: StarshipVehicle; onOpen: ()
         <OptimizedImage
           src={imageUrl}
           alt={vehicle.serial_number || 'Booster'}
-          className="absolute inset-0 w-full h-full object-cover brightness-90 transition-transform duration-700 group-hover:scale-105"
+          className="absolute inset-0 w-full h-full object-cover brightness-90"
         />
       ) : (
         <div className="absolute inset-0 bg-white/3" />
@@ -336,7 +398,7 @@ function VehicleCard({ vehicle, onOpen }: { vehicle: StarshipVehicle; onOpen: ()
 
       {/* Top badges — pinned to the top, independent of everything below */}
       <div className="absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-4">
-        <span className="font-mono text-[9px] font-black uppercase tracking-[0.25em] text-[#FF6B35] drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">
+        <span className="font-mono text-[9px] font-semibold uppercase tracking-[0.18em] text-[#FF6B35] drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">
           {vehicle.launcher_config?.name || 'Super Heavy'}
         </span>
         {vehicle.status?.name && (
@@ -350,7 +412,7 @@ function VehicleCard({ vehicle, onOpen }: { vehicle: StarshipVehicle; onOpen: ()
           summary is clamped short enough to never run up under the badges;
           the full text lives in the sheet. */}
       <div className="absolute inset-x-0 bottom-0 p-4 transition-opacity duration-300 group-hover:opacity-0">
-        <h3 className="text-xl font-black uppercase tracking-tight mb-1">
+        <h3 className="text-xl font-semibold uppercase tracking-tight mb-1">
           {vehicle.serial_number || 'Unknown Booster'}
         </h3>
         {vehicle.details && (
@@ -388,7 +450,7 @@ function OrbiterCard({ orbiter, onOpen }: { orbiter: StarshipOrbiter; onOpen: ()
         <OptimizedImage
           src={imageUrl}
           alt={orbiter.name || 'Ship'}
-          className="absolute inset-0 w-full h-full object-cover brightness-90 transition-transform duration-700 group-hover:scale-105"
+          className="absolute inset-0 w-full h-full object-cover brightness-90"
         />
       ) : (
         <div className="absolute inset-0 bg-white/3" />
@@ -399,12 +461,12 @@ function OrbiterCard({ orbiter, onOpen }: { orbiter: StarshipOrbiter; onOpen: ()
       {/* Top badges — pinned to the top, independent of everything below */}
       <div className="absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-4">
         {orbiter.in_space ? (
-          <span className="flex items-center gap-1.5 bg-[#18BBF7] px-2 py-1 font-mono text-[9px] font-black uppercase tracking-[0.25em] text-black">
+          <span className="flex items-center gap-1.5 bg-[#FF6B35] px-2 py-1 font-mono text-[9px] font-semibold uppercase tracking-[0.18em] text-black">
             <span className="w-1.5 h-1.5 bg-black rounded-full animate-ping" />
             In Space
           </span>
         ) : (
-          <span className="font-mono text-[9px] font-black uppercase tracking-[0.25em] text-[#18BBF7] drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">
+          <span className="font-mono text-[9px] font-semibold uppercase tracking-[0.18em] text-[#FF6B35] drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">
             {orbiter.spacecraft_config?.name || 'Starship'}
           </span>
         )}
@@ -417,7 +479,7 @@ function OrbiterCard({ orbiter, onOpen }: { orbiter: StarshipOrbiter; onOpen: ()
 
       {/* Title + summary — pinned to the bottom, fades out on hover */}
       <div className="absolute inset-x-0 bottom-0 p-4 transition-opacity duration-300 group-hover:opacity-0">
-        <h3 className="text-xl font-black uppercase tracking-tight mb-1">
+        <h3 className="text-xl font-semibold uppercase tracking-tight mb-1">
           {orbiter.name || orbiter.serial_number || 'Unknown Ship'}
         </h3>
         {orbiter.description && (
@@ -453,7 +515,7 @@ function DetailsHint() {
 function Stat({ label, value, className }: { label: string; value: any; className?: string }) {
   return (
     <div className={className}>
-      <div className="text-sm font-black text-white tabular-nums truncate">
+      <div className="text-sm font-semibold text-white tabular-nums truncate">
         {value ?? '—'}
       </div>
       <div className="text-[8px] text-zinc-500 uppercase tracking-widest">{label}</div>

@@ -26,12 +26,11 @@ export default async function StarshipPage() {
 
       <AppHeader />
 
-      <div className="relative z-10 max-w-7xl mx-auto px-6 md:px-12 pt-24 md:pt-32">
+      {/* Same container as /launches and /articles: header-aligned edges, same top spacing. */}
+      <div className="relative z-10 mx-auto max-w-[1600px] px-4 pt-20 md:px-8 md:pt-24">
         {!data ? (
-          <div className="flex items-center justify-center py-40 border border-dashed border-zinc-900 bg-[#050505]">
-            <p className="font-mono text-sm text-zinc-600 uppercase tracking-[0.3em]">
-              Telemetry unavailable
-            </p>
+          <div className="flex items-center justify-center border-t border-white/10 py-32 text-center">
+            <p className="text-lg text-zinc-400">Starship data is unavailable right now. Try again shortly.</p>
           </div>
         ) : (
           <StarshipClientView data={data} />

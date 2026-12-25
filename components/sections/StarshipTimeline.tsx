@@ -1,6 +1,6 @@
 'use client';
 
-import { forwardRef, useCallback, useEffect, useRef, useState } from 'react';
+import { forwardRef, memo, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/dist/ScrollTrigger';
 import { useGSAP } from '@gsap/react';
@@ -12,6 +12,8 @@ gsap.registerPlugin(ScrollTrigger, useGSAP);
 
 interface StarshipTimelineProps {
   items: any[];
+  /** False while the tab is hidden (the page keeps it mounted): the scroll pin is switched off. */
+  active?: boolean;
 }
 
 interface TimelineEntry {
@@ -25,34 +27,37 @@ interface TimelineEntry {
 // - md+: the pinned horizontal rail (vertical scroll drives the track sideways).
 // - phones: a vertical timeline with a sticky year bar. A sideways rail of
 //   tall image cards with hover-revealed text doesn't work on a small screen.
-export default function StarshipTimeline({ items }: StarshipTimelineProps) {
-  // Newest/upcoming first, then back through history.
-  const sorted = [...items].sort((a, b) => {
-    const ta = a.date ? new Date(a.date).getTime() : -Infinity;
-    const tb = b.date ? new Date(b.date).getTime() : -Infinity;
-    return tb - ta;
-  });
-
-  const withYear = sorted.map((item) => {
-    const dt = item.date ? new Date(item.date) : null;
-    const year = dt && !isNaN(dt.getTime()) ? dt.getFullYear().toString() : 'Unknown';
-    return { item, year };
-  });
-
-  const entries: TimelineEntry[] = withYear.map((entry, i) => ({
-    ...entry,
-    isNewYear: i === 0 || entry.year !== withYear[i - 1].year,
-  }));
-
-  const years = entries.filter((e) => e.isNewYear).map((e) => e.year);
+function StarshipTimeline({ items, active = true }: StarshipTimelineProps) {
+  const { entries, years } = useMemo(() => {
+    // Newest/upcoming first, then back through history.
+    const sorted = [...items].sort((a, b) => {
+      const ta = a.date ? new Date(a.date).getTime() : -Infinity;
+      const tb = b.date ? new Date(b.date).getTime() : -Infinity;
+      return tb - ta;
+    });
+    const withYear = sorted.map((item) => {
+      const dt = item.date ? new Date(item.date) : null;
+      const year = dt && !isNaN(dt.getTime()) ? dt.getFullYear().toString() : 'Unknown';
+      return { item, year };
+    });
+    const entries: TimelineEntry[] = withYear.map((entry, i) => ({
+      ...entry,
+      isNewYear: i === 0 || entry.year !== withYear[i - 1].year,
+    }));
+    return { entries, years: entries.filter((e) => e.isNewYear).map((e) => e.year) };
+  }, [items]);
 
   return (
     <>
-      <DesktopTimeline entries={entries} years={years} items={items} />
+      <DesktopTimeline entries={entries} years={years} items={items} active={active} />
       <MobileTimeline entries={entries} years={years} />
     </>
   );
 }
+
+// Memoised so a parent re-render (a tab click on the Starship page) doesn't
+// re-render the timeline unless its items or visibility changed.
+export default memo(StarshipTimeline);
 
 /* ------------------------------------------------------------------ */
 /* Desktop — pinned horizontal rail                                    */
@@ -62,7 +67,7 @@ export default function StarshipTimeline({ items }: StarshipTimelineProps) {
 // vanmorrison.com/music): the section pins while the track slides left by
 // exactly the amount it overflows the viewport, so 1 scroll-px == 1 track-px.
 // With reduced motion we skip the pin and the arrows scroll the row instead.
-function DesktopTimeline({ entries, years, items }: { entries: TimelineEntry[]; years: string[]; items: any[] }) {
+function DesktopTimeline({ entries, years, items, active }: { entries: TimelineEntry[]; years: string[]; items: any[]; active: boolean }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const yearRefs = useRef<Record<string, HTMLElement | null>>({});
@@ -79,25 +84,35 @@ function DesktopTimeline({ entries, years, items }: { entries: TimelineEntry[]; 
       const mm = gsap.matchMedia();
 
       mm.add('(min-width: 768px) and (prefers-reduced-motion: no-preference)', () => {
-        const getScrollAmount = () => Math.max(0, track.scrollWidth - container.offsetWidth);
+        // Layout is measured only when ScrollTrigger refreshes (load, resize,
+        // tab shown) — never per scroll frame: reading scrollWidth/offsetLeft
+        // on every update forced a layout each frame.
+        let amount = 0;
+        let markers: Array<[string, number]> = [];
+        const measure = () => {
+          amount = Math.max(0, track.scrollWidth - container.offsetWidth);
+          markers = years.map((y) => [y, yearRefs.current[y]?.offsetLeft ?? Infinity]);
+          return amount;
+        };
+        measure();
 
         const tween = gsap.to(track, {
-          x: () => -getScrollAmount(),
+          x: () => -measure(),
           ease: 'none',
           scrollTrigger: {
             trigger: container,
-            start: 'top top',
-            end: () => `+=${getScrollAmount()}`,
+            // Pin when the section is centred in the viewport rather than
+            // making the section a full screen tall (that left a big empty
+            // gap above it); it still sits centred while it pins.
+            start: 'center center',
+            end: () => `+=${measure()}`,
             scrub: 1,
             pin: true,
             invalidateOnRefresh: true,
             onUpdate: (self) => {
-              const scrolled = self.progress * getScrollAmount();
+              const scrolled = self.progress * amount;
               let current = years[0];
-              years.forEach((y) => {
-                const marker = yearRefs.current[y];
-                if (marker && marker.offsetLeft <= scrolled + 60) current = y;
-              });
+              for (const [y, left] of markers) if (left <= scrolled + 60) current = y;
               setActiveYear(current);
             },
           },
@@ -116,6 +131,25 @@ function DesktopTimeline({ entries, years, items }: { entries: TimelineEntry[]; 
     },
     { scope: containerRef, dependencies: [items] }
   );
+
+  // Hidden tab: switch the pin off (it would otherwise keep its scroll
+  // runway and fire against an invisible element); shown again: back on and
+  // re-measure.
+  // Tracks our own on/off state, so it also covers the timeline finishing
+  // hydration while another tab is already showing.
+  const pinOff = useRef(false);
+  useEffect(() => {
+    const st = scrollTriggerRef.current;
+    if (!st) return;
+    if (!active && !pinOff.current) {
+      st.disable();
+      pinOff.current = true;
+    } else if (active && pinOff.current) {
+      st.enable();
+      pinOff.current = false;
+      ScrollTrigger.refresh();
+    }
+  }, [active]);
 
   const jumpToYear = useCallback((year: string) => {
     const marker = yearRefs.current[year];
@@ -164,15 +198,15 @@ function DesktopTimeline({ entries, years, items }: { entries: TimelineEntry[]; 
   return (
     <section
       ref={containerRef}
-      className="relative hidden md:flex flex-col justify-center min-h-screen"
+      className="relative hidden md:flex flex-col"
     >
       {/* Current year — its own row, always fully in view, updates live as you scroll */}
-      <div className="mt-8 mb-4 flex items-center justify-between gap-4">
+      <div className="mb-4 flex items-center justify-between gap-4">
         <div className="flex items-baseline gap-2">
-          <span className="font-mono text-2xl font-black text-white tracking-tighter leading-none tabular-nums">
+          <span className="font-mono text-2xl font-semibold text-white tracking-tighter leading-none tabular-nums">
             {activeYear}
           </span>
-          <span className="font-mono text-md font-black text-white tracking-tighter leading-none tabular-nums uppercase">
+          <span className="font-mono text-md font-semibold text-white tracking-tighter leading-none tabular-nums uppercase">
             / Starbase Timeline
           </span>
         </div>
@@ -182,7 +216,7 @@ function DesktopTimeline({ entries, years, items }: { entries: TimelineEntry[]; 
             type="button"
             onClick={() => nudge(-1)}
             aria-label="Scroll timeline left"
-            className="p-2 border border-white/10 text-zinc-400 hover:text-white hover:border-white/30 transition-colors"
+            className="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 text-zinc-400 transition-colors duration-300 hover:border-white/40 hover:text-white"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
@@ -190,7 +224,7 @@ function DesktopTimeline({ entries, years, items }: { entries: TimelineEntry[]; 
             type="button"
             onClick={() => nudge(1)}
             aria-label="Scroll timeline right"
-            className="p-2 border border-white/10 text-zinc-400 hover:text-white hover:border-white/30 transition-colors"
+            className="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 text-zinc-400 transition-colors duration-300 hover:border-white/40 hover:text-white"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
@@ -199,16 +233,7 @@ function DesktopTimeline({ entries, years, items }: { entries: TimelineEntry[]; 
 
       <div className="overflow-hidden">
         <div ref={trackRef} className="flex items-stretch gap-7 pr-16 w-max">
-          {entries.map(({ item, year, isNewYear }, i) => (
-            <TimelineEventCard
-              key={`${item._bucket}-${item._type}-${item.id ?? i}`}
-              item={item}
-              ref={(el: HTMLElement | null) => {
-                cardRefs.current[i] = el;
-                if (isNewYear) yearRefs.current[year] = el;
-              }}
-            />
-          ))}
+          <DesktopCards entries={entries} cardRefs={cardRefs} yearRefs={yearRefs} />
         </div>
       </div>
 
@@ -224,9 +249,9 @@ function DesktopTimeline({ entries, years, items }: { entries: TimelineEntry[]; 
               key={year}
               type="button"
               onClick={() => jumpToYear(year)}
-              className={`shrink-0 font-mono text-xs px-3 py-1.5 border transition-colors ${
+              className={`shrink-0 rounded-full border px-3.5 py-1.5 font-mono text-xs tabular-nums transition-colors duration-300 ${
                 isActive
-                  ? 'border-[#FF6B35] bg-[#FF6B35]/10 text-white font-black'
+                  ? 'border-white bg-white text-black'
                   : 'border-white/10 text-zinc-500 hover:text-white hover:border-white/30'
               }`}
             >
@@ -238,6 +263,32 @@ function DesktopTimeline({ entries, years, items }: { entries: TimelineEntry[]; 
     </section>
   );
 }
+
+/** The 150-odd cards. Memoised: the year label changing while you scroll must not re-render every card. */
+const DesktopCards = memo(function DesktopCards({
+  entries,
+  cardRefs,
+  yearRefs,
+}: {
+  entries: TimelineEntry[];
+  cardRefs: MutableRefObject<(HTMLElement | null)[]>;
+  yearRefs: MutableRefObject<Record<string, HTMLElement | null>>;
+}) {
+  return (
+    <>
+      {entries.map(({ item, year, isNewYear }, i) => (
+        <TimelineEventCard
+          key={`${item._bucket}-${item._type}-${item.id ?? i}`}
+          item={item}
+          ref={(el: HTMLElement | null) => {
+            cardRefs.current[i] = el;
+            if (isNewYear) yearRefs.current[year] = el;
+          }}
+        />
+      ))}
+    </>
+  );
+});
 
 const TimelineEventCard = forwardRef<HTMLElement, { item: any }>(function TimelineEventCard({ item }, ref) {
   const reveal = useTapReveal();
@@ -280,7 +331,7 @@ const TimelineEventCard = forwardRef<HTMLElement, { item: any }>(function Timeli
                     href={videoUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-2 bg-white text-black px-3 py-1.5 font-mono text-[9px] uppercase tracking-widest font-black hover:bg-[#FF6B35] hover:text-white transition-colors"
+                    className="inline-flex items-center gap-2 bg-white text-black px-3 py-1.5 font-mono text-[9px] uppercase tracking-widest font-semibold hover:bg-[#FF6B35] hover:text-white transition-colors"
                   >
                     <Play className="w-3 h-3" />
                     Watch Replay
@@ -305,11 +356,11 @@ const TimelineEventCard = forwardRef<HTMLElement, { item: any }>(function Timeli
 
         {/* Meta row — always visible */}
         <div className="flex flex-wrap items-center gap-2 mb-3 font-mono text-[10px] uppercase tracking-widest">
-          <span className={`${item._bucket === 'upcoming' ? 'text-[#FF6B35]' : 'text-zinc-500'} font-black`}>
+          <span className={`${item._bucket === 'upcoming' ? 'text-[#FF6B35]' : 'text-zinc-500'} font-semibold`}>
             {item._bucket === 'upcoming' ? 'Upcoming' : 'Past'}
           </span>
           <span className="text-zinc-700">/</span>
-          <span className={`px-2 py-0.5 border ${typeColorClass} font-black`}>
+          <span className={`px-2 py-0.5 border ${typeColorClass} font-semibold`}>
             {typeName}
           </span>
           {dt && (
@@ -321,7 +372,7 @@ const TimelineEventCard = forwardRef<HTMLElement, { item: any }>(function Timeli
         </div>
 
         {/* Title — always visible */}
-        <h3 className="text-3xl font-black uppercase tracking-tight leading-[1.1] line-clamp-2">
+        <h3 className="text-3xl font-semibold uppercase tracking-tight leading-[1.1] line-clamp-2">
           {item.name}
         </h3>
       </div>
@@ -402,13 +453,13 @@ function MobileTimeline({ entries, years }: { entries: TimelineEntry[]; years: s
       {/* Sticky year bar — sits under the header, slides up when it hides */}
       <div
         ref={barRef}
-        className="sticky z-30 -mx-6 px-6 pt-3 pb-3 bg-black/85 backdrop-blur-md border-b border-white/10 top-[calc(4rem+env(safe-area-inset-top,0px))] header-hidden:top-[env(safe-area-inset-top,0px)] transition-[top] duration-300"
+        className="sticky z-30 -mx-4 px-4 pt-3 pb-3 bg-black/85 backdrop-blur-md border-b border-white/10 top-[calc(4rem+env(safe-area-inset-top,0px))] header-hidden:top-[env(safe-area-inset-top,0px)] transition-[top] duration-300"
       >
         <div className="flex items-baseline gap-2">
-          <span className="font-mono text-xl font-black text-white tracking-tighter leading-none tabular-nums">
+          <span className="font-mono text-xl font-semibold text-white tracking-tighter leading-none tabular-nums">
             {activeYear}
           </span>
-          <span className="font-mono text-xs font-black text-white tracking-tighter leading-none uppercase">
+          <span className="font-mono text-xs font-semibold text-white tracking-tighter leading-none uppercase">
             / Starbase Timeline
           </span>
           <span className="ml-auto font-mono text-[10px] text-zinc-500 uppercase tracking-widest tabular-nums">
@@ -416,7 +467,7 @@ function MobileTimeline({ entries, years }: { entries: TimelineEntry[]; years: s
           </span>
         </div>
 
-        <div ref={chipRailRef} className="no-scrollbar relative -mx-6 px-6 mt-3 flex gap-2 overflow-x-auto overscroll-x-contain">
+        <div ref={chipRailRef} className="no-scrollbar relative -mx-4 px-4 mt-3 flex gap-2 overflow-x-auto overscroll-x-contain">
           {years.map((year) => {
             const isActive = activeYear === year;
             return (
@@ -426,9 +477,9 @@ function MobileTimeline({ entries, years }: { entries: TimelineEntry[]; years: s
                 type="button"
                 onClick={() => jumpToYear(year)}
                 aria-current={isActive ? 'true' : undefined}
-                className={`shrink-0 font-mono text-xs px-3 py-1.5 border transition-colors ${
+                className={`shrink-0 rounded-full border px-3.5 py-1.5 font-mono text-xs tabular-nums transition-colors duration-300 ${
                   isActive
-                    ? 'border-[#FF6B35] bg-[#FF6B35]/10 text-white font-black'
+                    ? 'border-white bg-white text-black'
                     : 'border-white/10 text-zinc-500 active:text-white active:border-white/30'
                 }`}
               >
@@ -443,18 +494,33 @@ function MobileTimeline({ entries, years }: { entries: TimelineEntry[]; years: s
         {/* Spine */}
         <span aria-hidden className="absolute left-[5px] top-0 bottom-0 w-px bg-white/10" />
 
-        {entries.map(({ item, year, isNewYear }, i) => (
-          <MobileTimelineRow
-            key={`${item._bucket}-${item._type}-${item.id ?? i}`}
-            item={item}
-            year={isNewYear ? year : null}
-            yearRef={(el) => { if (isNewYear) yearRefs.current[year] = el; }}
-          />
-        ))}
+        <MobileRows entries={entries} yearRefs={yearRefs} />
       </ol>
     </section>
   );
 }
+
+/** Memoised for the same reason as DesktopCards. */
+const MobileRows = memo(function MobileRows({
+  entries,
+  yearRefs,
+}: {
+  entries: TimelineEntry[];
+  yearRefs: MutableRefObject<Record<string, HTMLElement | null>>;
+}) {
+  return (
+    <>
+      {entries.map(({ item, year, isNewYear }, i) => (
+        <MobileTimelineRow
+          key={`${item._bucket}-${item._type}-${item.id ?? i}`}
+          item={item}
+          year={isNewYear ? year : null}
+          yearRef={(el) => { if (isNewYear) yearRefs.current[year] = el; }}
+        />
+      ))}
+    </>
+  );
+});
 
 function MobileTimelineRow({
   item,
@@ -476,7 +542,7 @@ function MobileTimelineRow({
     <>
       {year && (
         <li ref={yearRef} className="relative pl-7 pt-6 pb-4">
-          <span className="font-mono text-3xl font-black tracking-tighter tabular-nums text-white">
+          <span className="font-mono text-3xl font-semibold tracking-tighter tabular-nums text-white">
             {year}
           </span>
         </li>
@@ -493,11 +559,11 @@ function MobileTimelineRow({
         <article>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 font-mono text-[10px] uppercase tracking-widest">
             {dt && <span className="text-zinc-300 tabular-nums">{formatDate(dt)}</span>}
-            <span className={`px-2 py-0.5 border ${typeColorClass} font-black`}>{typeName}</span>
-            {isUpcoming && <span className="text-[#FF6B35] font-black">Upcoming</span>}
+            <span className={`px-2 py-0.5 border ${typeColorClass} font-semibold`}>{typeName}</span>
+            {isUpcoming && <span className="text-[#FF6B35] font-semibold">Upcoming</span>}
           </div>
 
-          <h3 className="mt-2 text-xl font-black uppercase tracking-tight leading-[1.1]">
+          <h3 className="mt-2 text-xl font-semibold uppercase tracking-tight leading-[1.1]">
             {item.name}
           </h3>
 
@@ -516,7 +582,7 @@ function MobileTimelineRow({
                   href={videoUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 bg-white text-black px-3.5 py-2.5 font-mono text-[10px] uppercase tracking-widest font-black active:bg-[#FF6B35] active:text-white transition-colors"
+                  className="inline-flex items-center gap-2 bg-white text-black px-3.5 py-2.5 font-mono text-[10px] uppercase tracking-widest font-semibold active:bg-[#FF6B35] active:text-white transition-colors"
                 >
                   <Play className="w-3.5 h-3.5" />
                   Watch Replay
@@ -573,7 +639,7 @@ function ExpandableText({ text }: { text: string }) {
           type="button"
           onClick={() => setExpanded((v) => !v)}
           aria-expanded={expanded}
-          className="mt-1 py-1 font-mono text-[10px] font-black uppercase tracking-widest text-[#18BBF7]"
+          className="mt-1 py-1 font-mono text-[10px] font-semibold uppercase tracking-widest text-[#FF6B35]"
         >
           {expanded ? 'Show less' : 'Read more'}
         </button>
@@ -592,8 +658,11 @@ function parseDate(value?: string) {
   return isNaN(dt.getTime()) ? null : dt;
 }
 
+// One formatter for every card — building one per call (toLocaleDateString)
+// was a visible share of rendering the timeline.
+const DATE_FORMAT = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 function formatDate(dt: Date) {
-  return dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  return DATE_FORMAT.format(dt);
 }
 
 function getTypeMeta(item: any) {
@@ -603,9 +672,10 @@ function getTypeMeta(item: any) {
 
   let typeColorClass = 'text-zinc-400 border-zinc-500/30 bg-zinc-500/5';
   if (isLaunch || lower.includes('flight') || lower.includes('launch')) {
-    typeColorClass = 'text-[#18BBF7] border-[#18BBF7]/30 bg-[#18BBF7]/5';
-  } else if (lower.includes('fire') || lower.includes('test')) {
     typeColorClass = 'text-[#FF6B35] border-[#FF6B35]/30 bg-[#FF6B35]/5';
+  } else if (lower.includes('fire') || lower.includes('test')) {
+    // One accent colour: flights take orange, tests a neutral white.
+    typeColorClass = 'text-zinc-100 border-white/25 bg-white/5';
   }
   return { typeName, typeColorClass };
 }
