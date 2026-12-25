@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useEffect, useRef } from 'react';
-import { Renderer, Camera, Geometry, Program, Mesh } from 'ogl';
 
 interface ParticlesProps {
   particleCount?: number;
@@ -74,7 +73,6 @@ const vertex = /* glsl */ `
     }
     
     gl_Position = projectionMatrix * mvPos;
-    gl_Position = projectionMatrix * mvPos;
   }
 `;
 
@@ -124,117 +122,152 @@ const Particles: React.FC<ParticlesProps> = ({
     const container = containerRef.current;
     if (!container) return;
 
-    const renderer = new Renderer({ dpr: pixelRatio, depth: false, alpha: true });
-    const gl = renderer.gl;
-    container.appendChild(gl.canvas);
-    gl.clearColor(0, 0, 0, 0);
+    // Background decoration: it must never compete with the page itself. The
+    // WebGL library is loaded on demand and started once the browser is idle
+    // (after hydration), the loop runs at 30 fps, and reduced-motion users
+    // get a single still frame.
+    let disposed = false;
+    let teardown: (() => void) | null = null;
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    const camera = new Camera(gl, { fov: 15 });
-    camera.position.set(0, 0, cameraDistance);
+    const start = async () => {
+      const { Renderer, Camera, Geometry, Program, Mesh } = await import('ogl');
+      if (disposed) return;
 
-    const resize = () => {
-      const width = container.clientWidth;
-      const height = container.clientHeight;
-      renderer.setSize(width, height);
-      camera.perspective({ aspect: gl.canvas.width / gl.canvas.height });
-    };
-    window.addEventListener('resize', resize, false);
-    resize();
+      const renderer = new Renderer({ dpr: pixelRatio, depth: false, alpha: true });
+      const gl = renderer.gl;
+      container.appendChild(gl.canvas);
+      gl.clearColor(0, 0, 0, 0);
 
-    const handleMouseMove = (e: MouseEvent) => {
-      const rect = container.getBoundingClientRect();
-      const x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      const y = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
-      mouseRef.current = { x, y };
-    };
+      const camera = new Camera(gl, { fov: 15 });
+      camera.position.set(0, 0, cameraDistance);
 
-    if (moveParticlesOnHover) {
-      container.addEventListener('mousemove', handleMouseMove);
-    }
+      const count = particleCount;
+      const positions = new Float32Array(count * 3);
+      const randoms = new Float32Array(count * 4);
+      const colors = new Float32Array(count * 3);
+      const palette = particleColors && particleColors.length > 0 ? particleColors : defaultColors;
 
-    const count = particleCount;
-    const positions = new Float32Array(count * 3);
-    const randoms = new Float32Array(count * 4);
-    const colors = new Float32Array(count * 3);
-    const palette = particleColors && particleColors.length > 0 ? particleColors : defaultColors;
-
-    for (let i = 0; i < count; i++) {
-      let x: number, y: number, z: number, len: number;
-      do {
-        x = Math.random() * 2 - 1;
-        y = Math.random() * 2 - 1;
-        z = Math.random() * 2 - 1;
-        len = x * x + y * y + z * z;
-      } while (len > 1 || len === 0);
-      const r = Math.cbrt(Math.random());
-      positions.set([x * r, y * r, z * r], i * 3);
-      randoms.set([Math.random(), Math.random(), Math.random(), Math.random()], i * 4);
-      const col = hexToRgb(palette[Math.floor(Math.random() * palette.length)]);
-      colors.set(col, i * 3);
-    }
-
-    const geometry = new Geometry(gl, {
-      position: { size: 3, data: positions },
-      random: { size: 4, data: randoms },
-      color: { size: 3, data: colors }
-    });
-
-    const program = new Program(gl, {
-      vertex,
-      fragment,
-      uniforms: {
-        uTime: { value: 0 },
-        uSpread: { value: particleSpread },
-        uBaseSize: { value: particleBaseSize * pixelRatio },
-        uSizeRandomness: { value: sizeRandomness },
-        uAlphaParticles: { value: alphaParticles ? 1 : 0 }
-      },
-      transparent: true,
-      depthTest: false
-    });
-
-    const particles = new Mesh(gl, { mode: gl.POINTS, geometry, program });
-
-    let animationFrameId: number;
-    let lastTime = performance.now();
-    let elapsed = 0;
-
-    const update = (t: number) => {
-      animationFrameId = requestAnimationFrame(update);
-      const delta = t - lastTime;
-      lastTime = t;
-      elapsed += delta * speed;
-
-      program.uniforms.uTime.value = elapsed * 0.001;
-
-      if (moveParticlesOnHover) {
-        particles.position.x = -mouseRef.current.x * particleHoverFactor;
-        particles.position.y = -mouseRef.current.y * particleHoverFactor;
-      } else {
-        particles.position.x = 0;
-        particles.position.y = 0;
+      for (let i = 0; i < count; i++) {
+        let x: number, y: number, z: number, len: number;
+        do {
+          x = Math.random() * 2 - 1;
+          y = Math.random() * 2 - 1;
+          z = Math.random() * 2 - 1;
+          len = x * x + y * y + z * z;
+        } while (len > 1 || len === 0);
+        const r = Math.cbrt(Math.random());
+        positions.set([x * r, y * r, z * r], i * 3);
+        randoms.set([Math.random(), Math.random(), Math.random(), Math.random()], i * 4);
+        const col = hexToRgb(palette[Math.floor(Math.random() * palette.length)]);
+        colors.set(col, i * 3);
       }
 
-      if (!disableRotation) {
-        particles.rotation.x = Math.sin(elapsed * 0.0002) * 0.1;
-        particles.rotation.y = Math.cos(elapsed * 0.0005) * 0.15;
-        particles.rotation.z += 0.01 * speed;
-      }
+      const geometry = new Geometry(gl, {
+        position: { size: 3, data: positions },
+        random: { size: 4, data: randoms },
+        color: { size: 3, data: colors }
+      });
 
-      renderer.render({ scene: particles, camera });
+      const program = new Program(gl, {
+        vertex,
+        fragment,
+        uniforms: {
+          uTime: { value: 0 },
+          uSpread: { value: particleSpread },
+          uBaseSize: { value: particleBaseSize * pixelRatio },
+          uSizeRandomness: { value: sizeRandomness },
+          uAlphaParticles: { value: alphaParticles ? 1 : 0 }
+        },
+        transparent: true,
+        depthTest: false
+      });
+
+      const particles = new Mesh(gl, { mode: gl.POINTS, geometry, program });
+      const draw = () => renderer.render({ scene: particles, camera });
+
+      const resize = () => {
+        renderer.setSize(container.clientWidth, container.clientHeight);
+        camera.perspective({ aspect: gl.canvas.width / gl.canvas.height });
+        if (reduceMotion) draw();
+      };
+      window.addEventListener('resize', resize, false);
+      resize();
+
+      // The canvas sits in a pointer-events-none background layer, so it
+      // never receives mouse events itself — follow the pointer on the window.
+      const handlePointerMove = (e: PointerEvent) => {
+        if (e.pointerType !== 'mouse') return;
+        const rect = container.getBoundingClientRect();
+        mouseRef.current = {
+          x: ((e.clientX - rect.left) / rect.width) * 2 - 1,
+          y: -(((e.clientY - rect.top) / rect.height) * 2 - 1),
+        };
+      };
+      const followPointer = moveParticlesOnHover && !reduceMotion;
+      if (followPointer) window.addEventListener('pointermove', handlePointerMove, { passive: true });
+
+      let animationFrameId = 0;
+      const FRAME_MS = 1000 / 30;
+      let lastTime = performance.now();
+      let lastDraw = 0;
+      let elapsed = 0;
+      const eased = { x: 0, y: 0 };
+
+      const update = (t: number) => {
+        animationFrameId = requestAnimationFrame(update);
+        if (t - lastDraw < FRAME_MS - 1) return;
+        lastDraw = t;
+        // Clamp so a backgrounded tab doesn't jump ahead on return.
+        const delta = Math.min(t - lastTime, 100);
+        lastTime = t;
+        elapsed += delta * speed;
+
+        program.uniforms.uTime.value = elapsed * 0.001;
+
+        if (followPointer) {
+          // Ease toward the pointer so 30 fps still reads as smooth.
+          eased.x += (mouseRef.current.x - eased.x) * 0.15;
+          eased.y += (mouseRef.current.y - eased.y) * 0.15;
+          particles.position.x = -eased.x * particleHoverFactor;
+          particles.position.y = -eased.y * particleHoverFactor;
+        }
+
+        if (!disableRotation) {
+          particles.rotation.x = Math.sin(elapsed * 0.0002) * 0.1;
+          particles.rotation.y = Math.cos(elapsed * 0.0005) * 0.15;
+          particles.rotation.z += 0.01 * speed;
+        }
+
+        draw();
+      };
+
+      if (reduceMotion) draw();
+      else animationFrameId = requestAnimationFrame(update);
+
+      teardown = () => {
+        window.removeEventListener('resize', resize);
+        if (followPointer) window.removeEventListener('pointermove', handlePointerMove);
+        cancelAnimationFrame(animationFrameId);
+        if (container.contains(gl.canvas)) container.removeChild(gl.canvas);
+        // Free the GPU context now — browsers cap live WebGL contexts, and
+        // each page visit would otherwise leave one behind until GC.
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
+      };
     };
 
-    animationFrameId = requestAnimationFrame(update);
+    const kick = () => {
+      start().catch((err) => console.error('[PARTICLES]', err));
+    };
+    const idle = window.requestIdleCallback
+      ? window.requestIdleCallback(kick, { timeout: 2000 })
+      : window.setTimeout(kick, 300);
 
     return () => {
-      window.removeEventListener('resize', resize);
-      if (moveParticlesOnHover) {
-        container.removeEventListener('mousemove', handleMouseMove);
-      }
-      cancelAnimationFrame(animationFrameId);
-      if (container.contains(gl.canvas)) {
-        container.removeChild(gl.canvas);
-      }
+      disposed = true;
+      if (window.cancelIdleCallback) window.cancelIdleCallback(idle);
+      else window.clearTimeout(idle);
+      teardown?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
