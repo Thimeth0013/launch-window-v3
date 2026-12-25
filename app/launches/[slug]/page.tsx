@@ -1,5 +1,6 @@
 // app/launches/[slug]/page.tsx
 import MissionClock from '@/components/ui/MissionClock';
+import HeroImage from '@/components/ui/HeroImage';
 import LaunchStory from '@/components/launch-story/LaunchStory';
 import AppHeader from '@/components/sections/AppHeader';
 import SlugScrollAnimator from '@/components/sections/SlugScrollAnimator';
@@ -84,8 +85,8 @@ export default async function LaunchDetailPage({ params }: LaunchDetailPageProps
 
         {launch.image?.image_url && (
           <>
-            <div data-hero-bg className="absolute inset-0">
-              <img
+            <div data-hero-bg className="absolute inset-0 hero-in-zoom">
+              <HeroImage
                 src={launch.image.image_url}
                 alt={launch.name}
                 className="w-full h-full md:h-auto object-cover opacity-40 md:opacity-60"
@@ -100,13 +101,13 @@ export default async function LaunchDetailPage({ params }: LaunchDetailPageProps
 
         <div className="absolute inset-0 flex flex-col justify-center items-center text-center px-6">
 
-          <h1 data-hero-title className="max-w-full md:max-w-5xl text-4xl md:text-6xl font-bold uppercase tracking-tight text-white mb-4 leading-tight md:leading-16 drop-shadow-lg">
+          <h1 data-hero-title className="hero-in-title max-w-full md:max-w-5xl text-4xl md:text-6xl font-bold uppercase tracking-tight text-white mb-4 leading-tight md:leading-16 drop-shadow-lg">
             {launch.name}
           </h1>
 
-          <div data-hero-bar className="h-1.5 w-32 bg-[#FF6B35] shadow-[0_0_20px_rgba(255,107,53,0.8)] mb-8 md:mb-12" />
+          <div data-hero-bar className="hero-in-bar h-1.5 w-32 bg-[#FF6B35] shadow-[0_0_20px_rgba(255,107,53,0.8)] mb-8 md:mb-12" />
 
-          <div data-hero-clock className="w-full max-w-2xl mb-8 md:mb-16 mt-8 md:mt-12">
+          <div data-hero-clock className="hero-in-clock w-full max-w-2xl mb-8 md:mb-16 mt-8 md:mt-12">
             <MissionClock
               launchDate={new Date(launch.date)}
               status={launch.status}
@@ -130,7 +131,7 @@ export default async function LaunchDetailPage({ params }: LaunchDetailPageProps
           </div>
 
           {/* TELEMETRY MARQUEE */}
-          <div data-hero-marquee className="w-full max-w-5xl overflow-hidden py-6">
+          <div data-hero-marquee className="hero-in-marquee w-full max-w-5xl overflow-hidden py-6">
             <div className="relative flex">
               <div className="flex animate-marquee whitespace-nowrap">
                 {[...telemetry, ...telemetry].map((item, idx) => (

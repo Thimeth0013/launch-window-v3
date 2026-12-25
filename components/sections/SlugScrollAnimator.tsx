@@ -20,59 +20,17 @@ export default function SlugScrollAnimator() {
     let removeStoryListeners: (() => void) | null = null;
 
     const ctx = gsap.context(() => {
-      // ----- HERO on-mount timeline ---------------------------------
-      // The hero is already in the viewport on first paint, so we drive a
-      // bespoke timeline rather than waiting for a scroll trigger. Each
-      // hero piece is staggered for that cinematic intro feel.
-      const heroBg = document.querySelector<HTMLElement>('[data-hero-bg]');
-      const heroOverlays = document.querySelectorAll<HTMLElement>('[data-hero-overlay]');
-      const heroTitle = document.querySelector<HTMLElement>('[data-hero-title]');
-      const heroBar = document.querySelector<HTMLElement>('[data-hero-bar]');
-      const heroClock = document.querySelector<HTMLElement>('[data-hero-clock]');
-      const heroMarquee = document.querySelector<HTMLElement>('[data-hero-marquee]');
+      // The hero's entrance is CSS (`hero-in-*` in globals.css) so it plays
+      // from first paint instead of waiting for hydration.
 
-      if (heroBg || heroTitle || heroBar || heroClock || heroMarquee) {
-        const tl = gsap.timeline({ defaults: { ease: 'power3.out' } });
-
-        if (heroBg) {
-          gsap.set(heroBg, { opacity: 0, scale: 1.08 });
-          tl.to(heroBg, { opacity: 1, scale: 1, duration: 1.4, ease: 'power2.out' }, 0);
-        }
-
-        if (heroOverlays.length > 0) {
-          gsap.set(heroOverlays, { opacity: 0 });
-          tl.to(heroOverlays, { opacity: 1, duration: 0.9, ease: 'power2.out' }, 0.15);
-        }
-
-        if (heroTitle) {
-          gsap.set(heroTitle, { opacity: 0, y: 40, letterSpacing: '0.05em' });
-          tl.to(
-            heroTitle,
-            { opacity: 1, y: 0, letterSpacing: 'normal', duration: 0.9 },
-            0.35
-          );
-        }
-
-        if (heroBar) {
-          gsap.set(heroBar, { scaleX: 0, transformOrigin: 'left center' });
-          tl.to(heroBar, { scaleX: 1, duration: 0.6, ease: 'power3.inOut' }, 0.7);
-        }
-
-        if (heroClock) {
-          gsap.set(heroClock, { opacity: 0, y: 24 });
-          tl.to(heroClock, { opacity: 1, y: 0, duration: 0.7 }, 0.8);
-        }
-
-        if (heroMarquee) {
-          gsap.set(heroMarquee, { opacity: 0, x: 30 });
-          tl.to(heroMarquee, { opacity: 1, x: 0, duration: 0.7 }, 1.0);
-        }
-      }
+      // Only hide what's still below the fold: anything already on screen
+      // when this runs would otherwise blink out and fade back in.
+      const belowFold = (el: HTMLElement, at: number) => el.getBoundingClientRect().top > window.innerHeight * at;
 
       // ----- Scroll-triggered sections ------------------------------
       const sections = gsap.utils.toArray<HTMLElement>('[data-scroll-section]');
       if (sections.length > 0) {
-        gsap.set(sections, { opacity: 0, y: 40 });
+        gsap.set(sections.filter((el) => belowFold(el, 0.88)), { opacity: 0, y: 40 });
         ScrollTrigger.batch('[data-scroll-section]', {
           start: 'top 88%',
           onEnter: (els) => {
@@ -94,6 +52,7 @@ export default function SlugScrollAnimator() {
       staggers.forEach((container) => {
         const children = Array.from(container.children) as HTMLElement[];
         if (children.length === 0) return;
+        if (!belowFold(container, 0.85)) return;
         gsap.set(children, { opacity: 0, y: 20 });
         ScrollTrigger.create({
           trigger: container,

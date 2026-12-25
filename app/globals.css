@@ -139,6 +139,31 @@
   }
 }
 
+/* Launch page hero entrance. Plain CSS so it plays from the first paint of the
+   server HTML — a JS timeline could only start after hydration, so the hero
+   (and the page's largest image) had to stay hidden until then. The image is
+   visible from the first frame and only settles from a slight zoom. */
+@keyframes hero-zoom {
+  from { transform: scale(1.08); }
+}
+@keyframes hero-rise {
+  from { opacity: 0; transform: translateY(var(--hero-from-y, 24px)); }
+}
+@keyframes hero-slide {
+  from { opacity: 0; transform: translateX(30px); }
+}
+@keyframes hero-grow {
+  from { transform: scaleX(0); }
+}
+.hero-in-zoom { animation: hero-zoom 1.4s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.hero-in-title { --hero-from-y: 40px; animation: hero-rise 0.9s 0.15s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.hero-in-bar { transform-origin: left center; animation: hero-grow 0.6s 0.45s cubic-bezier(0.65, 0, 0.35, 1) both; }
+.hero-in-clock { animation: hero-rise 0.7s 0.55s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.hero-in-marquee { animation: hero-slide 0.7s 0.75s cubic-bezier(0.22, 1, 0.36, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .hero-in-zoom, .hero-in-title, .hero-in-bar, .hero-in-clock, .hero-in-marquee { animation: none; }
+}
+
 @layer utilities {
   @keyframes loading-bit {
     0%, 100% { transform: scaleY(0.4); opacity: 0.5; }
